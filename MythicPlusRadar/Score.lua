@@ -235,7 +235,7 @@ function ns.AddScoreLines(g, ctx)
     else
         local timer = timerOf(d.map)
         if timer then
-            line(string.format(L["Adds up to +%.1f IO, only if timed in under %s (timer %s)."], u.maxGain,
+            line(string.format(L["Adds up to +%.1f IO, only if timed in %s (timer %s)."], u.maxGain,
                 clock(timer * u.ratio), clock(timer)), yellow)
         else
             line(string.format(L["Adds up to +%.1f IO, only if timed with %d%% of the timer to spare."], u.maxGain,
