@@ -78,10 +78,8 @@ The radar waits ("Paused") while the Group Finder or its sign-up window is open,
 so it never changes what you are looking at there.
 
 Groups that fill up, change or disappear are updated on their own, even
-between refreshes.
-
-ALERT: when "Alert" is ticked, a refresh that finds new groups matching your
-filters plays a sound and flashes the game's icon in your taskbar.
+between refreshes. After a refresh, the groups listed since the previous one
+have their age in green.
 
 
 FILTERS

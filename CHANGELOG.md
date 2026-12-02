@@ -13,7 +13,7 @@ First release.
   newest.
 - Click a group to sign up. Your applications stay at the top with their status.
 - Right-click a group to whisper the leader or hide their groups.
-- A sound and a taskbar flash when new groups that match your filters show up.
+- Groups listed since the previous refresh have their age in green.
 - With Legion Key History: keys that raise your score this week are highlighted, with the gain,
   and each leader's score is shown.
 - English and French.

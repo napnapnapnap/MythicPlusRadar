@@ -192,6 +192,9 @@ local function showTooltip(row)
     end
     local g = ns.byId[row.resultID]
     if g then
+        if g.new then
+            GameTooltip:AddLine(L["New since the last refresh."], 0.3, 1, 0.3)
+        end
         addCompositionLines(g)
         ns.AddScoreLines(g, ns.scoreCtx)
     end
@@ -338,25 +341,6 @@ function ns.QueueRedraw()
             redrawQueued = false
             ns.Redraw()
         end)
-    end
-end
-
--- After our own refresh: a sound and the game's taskbar icon flashing when it found new groups
--- that pass the filters (and the "Alert" box is ticked).
-function ns.AlertNew()
-    if not ns.db.alert then
-        return
-    end
-    for _, g in ipairs(ns.visible) do
-        if g.new and not g.app then
-            if SOUNDKIT and SOUNDKIT.PVP_ENTER_QUEUE then
-                PlaySound(SOUNDKIT.PVP_ENTER_QUEUE)
-            end
-            if FlashClientIcon then
-                FlashClientIcon()
-            end
-            return
-        end
     end
 end
 
@@ -700,7 +684,7 @@ local function createWindow()
     clear:SetText(L["Clear"])
     tooltipOn(clear, L["Clear the words, the age limit, the roles and the hidden leaders."])
 
-    -- Second filter row: roles, sort, auto-refresh, alert, upgrades, refresh.
+    -- Second filter row: roles, sort, auto-refresh, upgrades, refresh.
     local needsLabel = label(f, L["Needs:"])
     needsLabel:SetPoint("TOPLEFT", 16, -68)
     local roleHelp = L["Show only groups with a free slot for at least one of the ticked roles. Tick none to show every group."]
@@ -733,11 +717,8 @@ local function createWindow()
             end
         end)
 
-    local alertBox = checkBox(f, autoBox.text, 14, L["Alert"], "alert",
-        L["Play a sound and flash the game's taskbar icon when a refresh finds new groups that pass your filters. New groups show their age in green."])
-
     -- Legion Key History: shown only when that addon is loaded (see updateScoreWidgets).
-    upgradesBox = checkBox(f, alertBox.text, 14, L["Upgrades only"], "upgradesOnly",
+    upgradesBox = checkBox(f, autoBox.text, 14, L["Upgrades only"], "upgradesOnly",
         L["Show only the groups whose key can raise your Legion Key History score this week (green: any timed run does; yellow: only a fast enough one). Groups you applied to always show."])
 
     local refresh = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")

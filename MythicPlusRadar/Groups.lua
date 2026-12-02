@@ -301,9 +301,6 @@ ns.On("LFG_LIST_SEARCH_RESULTS_RECEIVED", function()
     if ns.IsOpen() then
         ns.Rebuild()
         ns.Redraw()
-        if ours then
-            ns.AlertNew()
-        end
     end
 end)
 

@@ -97,6 +97,7 @@ translations.frFR = {
     ["%d open"] = "%d libres",
     ["open"] = "libre",
     ["Other: %s"] = "Autres : %s",
+    ["New since the last refresh."] = "Nouveau depuis la dernière actualisation.",
 
     -- Signing up and the right-click menu.
     ["Click to sign up. Right-click to whisper or hide the leader."] = "Clic : postuler. Clic droit : chuchoter au chef ou le masquer.",
@@ -127,8 +128,6 @@ translations.frFR = {
     ["Click to switch between: key level high to low, key level low to high, newest first. The key level is the number after a \"+\" in the title, otherwise its first number."] = "Cliquez pour changer : clé la plus haute d'abord, la plus basse d'abord, les plus récents d'abord. Le niveau de clé est le nombre après un \"+\" dans le titre, sinon son premier nombre.",
     ["Auto-refresh (%d s)"] = "Actualiser (%d s)",
     ["Search again every %d seconds while this window is open.\n\nWoW only lets addons search the Group Finder when you click or scroll their own window, so the search runs at your first click or scroll on this window after the %d seconds.\n\nIt waits while the Group Finder or its sign-up dialog is open."] = "Relance la recherche toutes les %d secondes tant que la fenêtre est ouverte.\n\nWoW ne laisse les addons chercher des groupes que quand vous cliquez ou faites défiler leur propre fenêtre : la recherche part à votre premier clic ou défilement sur cette fenêtre après les %d secondes.\n\nElle attend tant que la Recherche de groupe ou sa fenêtre d'inscription est ouverte.",
-    ["Alert"] = "Alerte",
-    ["Play a sound and flash the game's taskbar icon when a refresh finds new groups that pass your filters. New groups show their age in green."] = "Joue un son et fait clignoter l'icône du jeu dans la barre des tâches quand une actualisation trouve de nouveaux groupes qui passent vos filtres. Les nouveaux groupes ont leur âge en vert.",
     ["Upgrades only"] = "Gains IO seuls",
     ["Show only the groups whose key can raise your Legion Key History score this week (green: any timed run does; yellow: only a fast enough one). Groups you applied to always show."] = "N'affiche que les groupes dont la clé peut augmenter votre score Legion Key History cette semaine (vert : toute clé dans les temps ; jaune : seulement une clé assez rapide). Les groupes où vous avez postulé restent affichés.",
     ["Refresh"] = "Actualiser",

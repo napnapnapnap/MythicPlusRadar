@@ -1,9 +1,10 @@
 fire("ADDON_LOADED", "OtherAddon")
-MythicPlusRadarDB = { allLanguages = true, debug = true, diag = { x = 1 }, diagVersion = "1.3", blockedTriggers = { wheel = true }, sort = "keyasc" }
+MythicPlusRadarDB = { allLanguages = true, debug = true, diag = { x = 1 }, diagVersion = "1.3", blockedTriggers = { wheel = true },
+    alert = true, sort = "keyasc" }
 fire("ADDON_LOADED", "MythicPlusRadar")
 local old = MythicPlusRadarDB
-check(old.allLanguages == nil and old.debug == nil and old.diag == nil and old.diagVersion == nil and old.blockedTriggers == nil,
-    "settings of the test builds are removed")
+check(old.allLanguages == nil and old.debug == nil and old.diag == nil and old.diagVersion == nil and old.blockedTriggers == nil
+    and old.alert == nil, "settings of the test builds are removed")
 check(old.sort == "keyasc", "existing settings are kept")
 old.sort = "keydesc"
 check(MythicPlusRadarDB and MythicPlusRadarDB.sort == "keydesc" and MythicPlusRadarDB.auto == true, "defaults applied")
@@ -383,8 +384,7 @@ fire("LFG_LIST_SEARCH_RESULT_UPDATED", 31)
 tip = plain(hover("+14"))
 check(tip:find("Tank: unknown", 1, true) and tip:find("Damage: 2 unknown, 1 open", 1, true), "members not arrived yet: unknown, from the role counts: " .. tip)
 
--- New groups since our previous results: green age, a sound and a taskbar flash.
-db.alert = true
+-- New groups since our previous results: green age, and a line in the tooltip. No sound.
 calls.sounds, calls.flashes = {}, 0
 now = now + 20
 n = #calls.search
@@ -398,24 +398,12 @@ fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 local function ageColor(key) return rawget(rowByKey(key), "age")._color end
 check(ageColor("+12")[1] == 0.3 and ageColor("+12")[2] == 1, "a new group's age is green")
 check(ageColor("+11")[1] == 1, "an older group's age stays white")
-check(#calls.sounds == 1 and calls.flashes == 1, "a sound and a flash for new groups")
+check(hover("+12"):find("New since the last refresh.", 1, true) and not hover("+11"):find("New since", 1, true),
+    "the tooltip says a group is new")
+check(#calls.sounds == 0 and calls.flashes == 0, "no sound and no flash")
+check(db.alert == nil and not checkBoxNamed("Alert"), "no Alert setting or box")
 fire("LFG_LIST_SEARCH_RESULTS_RECEIVED") -- someone else's results: nothing is new
-check(ageColor("+12")[1] == 1 and #calls.sounds == 1, "someone else's search marks nothing new")
-db.alert = false
-now = now + 20
-click(refresh)
-setResults({
-    { id = 43, activity = 466, title = "+13 fresh", age = 1, counts = counts(1, 1, 2), leader = "Fresh" },
-})
-fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
-check(ageColor("+13")[2] == 1 and #calls.sounds == 1 and calls.flashes == 1, "Alert unticked: green age, but no sound")
-db.alert = true
-now = now + 20
-click(refresh)
-db.exclude = "fresh"
-fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
-check(#calls.sounds == 1, "no alert for new groups the filters hide")
-db.exclude = ""
+check(ageColor("+12")[1] == 1, "someone else's search marks nothing new")
 setResults({
     { id = 41, activity = 466, title = "+11 old", age = 300, counts = counts(1, 1, 2), leader = "Old" },
     { id = 42, activity = 466, title = "+12 fresh", age = 2, counts = counts(1, 1, 2), leader = "Fresh" },

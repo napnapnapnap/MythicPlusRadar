@@ -28,14 +28,13 @@ local DEFAULTS = {
     dps = false,
     sort = "keydesc",
     auto = true,
-    alert = true,         -- sound and taskbar flash when a refresh finds new matching groups
     upgradesOnly = false, -- only groups that can raise the Legion Key History score
     week = "auto",        -- "auto", "fort" or "tyr": the week type for that score
     hiddenLeaders = {},   -- [lower-case leader name] = true, hidden with the right-click menu
 }
 
 -- Settings saved by test builds that this version no longer uses.
-local OBSOLETE = { "allLanguages", "debug", "diag", "diagVersion", "blockedTriggers" }
+local OBSOLETE = { "allLanguages", "debug", "diag", "diagVersion", "blockedTriggers", "alert" }
 
 function ns.say(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffMythic+ Radar|r: " .. msg)

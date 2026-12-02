@@ -20,8 +20,7 @@ folder), restart the game, then type `/mp`.
 - **Sort** by key level (highest or lowest first) or by newest group.
 - **Click a group to sign up.** The groups you applied to stay at the top with their status.
 - **Right-click a group** to whisper its leader or hide their groups.
-- **An alert** (a sound and a flash of the game's taskbar icon) when new groups that match your
-  filters show up.
+- **New groups stand out:** their age turns green after a refresh.
 - **With [Legion Key History](#with-legion-key-history):** the keys that would raise your score
   this week are highlighted, with the gain, and every leader's score is shown.
 - In English and French.
@@ -75,7 +74,6 @@ Hover a group to see everything about it, including who is in it by role and cla
 | Needs | Tick Tank, Healer and/or DPS to see only the groups with a free spot for one of them. |
 | Sort | Highest key first, lowest key first, or newest group first. |
 | Clear | Empties the words, the age limit, the roles and the hidden leaders. |
-| Alert | The sound and flash for new groups. |
 
 ### Signing up and the right-click menu
 
