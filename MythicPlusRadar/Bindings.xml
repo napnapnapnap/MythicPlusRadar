@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="MYTHICPLUSRADAR_TOGGLE" header="MYTHICPLUSRADAR" category="ADDONS">
+		SlashCmdList.MYTHICPLUSRADAR("")
+	</Binding>
+	<Binding name="MYTHICPLUSRADAR_REFRESH" category="ADDONS">
+		SlashCmdList.MYTHICPLUSRADAR("refresh")
+	</Binding>
+</Bindings>
