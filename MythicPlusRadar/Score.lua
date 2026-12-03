@@ -37,29 +37,30 @@ local function lkh()
     end
 end
 
--- This week's Fortified/Tyrannical type ("fort" or "tyr") and where it comes from, or nil.
-function ns.CurrentWeek()
-    local db = ns.db
-    if db.week == "fort" or db.week == "tyr" then
-        return db.week, L["set by you"]
+-- This week's type from the game's own affixes, when it says.
+local function gameWeek()
+    if not (C_ChallengeMode and C_ChallengeMode.GetCurrentAffixes) then
+        return nil
     end
-    if C_ChallengeMode and C_ChallengeMode.GetCurrentAffixes then
-        local ok, affixes = pcall(C_ChallengeMode.GetCurrentAffixes)
-        if ok and type(affixes) == "table" then
-            for _, a in ipairs(affixes) do
-                local id = type(a) == "table" and a.id or a
-                if id == 10 then
-                    return "fort", L["this week's affixes"]
-                elseif id == 9 then
-                    return "tyr", L["this week's affixes"]
-                end
+    local ok, affixes = pcall(C_ChallengeMode.GetCurrentAffixes)
+    if ok and type(affixes) == "table" then
+        for _, a in ipairs(affixes) do
+            local id = type(a) == "table" and a.id or a
+            if id == 10 then
+                return "fort"
+            elseif id == 9 then
+                return "tyr"
             end
         end
     end
-    -- The leaderboard file's weeks ("since:F,since:T,..." per dungeon): the newest one.
+end
+
+-- The leaderboard file's weeks ("since:F,since:T,..." per dungeon): the newest one's type, and
+-- its start (time()).
+local function fileWeek()
     local data = LegionKeyHistoryLeaderboard
     local newest, letter = 0, nil
-    for _, spans in ipairs(type(data) == "table" and data.weekSpans or {}) do
+    for _, spans in ipairs(type(data) == "table" and type(data.weekSpans) == "table" and data.weekSpans or {}) do
         for since, w in tostring(spans):gmatch("(%d+):(%a)") do
             since = tonumber(since)
             if since > newest then
@@ -68,11 +69,38 @@ function ns.CurrentWeek()
         end
     end
     if letter then
+        return letter == "T" and "tyr" or "fort", newest
+    end
+end
+
+-- This week's Fortified/Tyrannical type ("fort" or "tyr") and where it comes from, or nil; the
+-- third value is true when the game itself says (the player can't set it then). A week the player
+-- set lapses after 7 days, or once the leaderboard file has a newer week.
+function ns.CurrentWeek()
+    local db = ns.db
+    local week = gameWeek()
+    if week then
+        db.week = "auto"
+        return week, L["this week's affixes"], true
+    end
+    local fromFile, since = fileWeek()
+    if db.week == "fort" or db.week == "tyr" then
+        local setAt = tonumber(db.weekSetAt) or 0
+        if setAt == 0 then
+            setAt = time() -- set before 1.1.0: it starts now
+            db.weekSetAt = setAt
+        end
+        if time() - setAt < 7 * 86400 and not (since and since > setAt) then
+            return db.week, L["set by you"]
+        end
+        db.week = "auto"
+    end
+    if fromFile then
         local source = L["Legion Key History's leaderboard file"]
-        if time() - newest > 7 * 86400 then
+        if time() - since > 7 * 86400 then
             source = L["Legion Key History's leaderboard file, more than a week old"]
         end
-        return letter == "T" and "tyr" or "fort", source
+        return fromFile, source
     end
 end
 
@@ -89,8 +117,8 @@ function ns.ScoreContext()
     end
     local data = LegionKeyHistoryLeaderboard
     local weekly = type(data) == "table" and data.scoreWeeks and true or false
-    local week, source = ns.CurrentWeek()
-    return { H = H, me = me, weekly = weekly, week = week, source = source }
+    local week, source, fromGame = ns.CurrentWeek()
+    return { H = H, me = me, weekly = weekly, week = week, source = source, weekFromGame = fromGame }
 end
 
 -- The player's best run for a dungeon that the score counts against: {score, level, ...} or nil.
@@ -105,9 +133,14 @@ local function bestRun(ctx, d)
     return me.best and me.best[d.id] or nil
 end
 
+-- A run faster than this share of the timer (a +2 chest) is too much to hope for: such a key
+-- isn't highlighted.
+local HARD_RATIO = 0.8
+
 -- What timing g's key would do for the score: nil when it can't raise it (or we can't tell),
--- else { kind = "will" (any timed run raises it) or "can" (only a fast enough one), minGain,
--- maxGain, ratio (for "can": the share of the timer to finish within) }.
+-- else { kind = "will" (any timed run raises it), "can" (only a fast enough one) or "hard" (only
+-- a run faster than a +2 chest), minGain, maxGain, ratio (for "can" and "hard": the share of the
+-- timer to finish within) }.
 function ns.UpgradeFor(ctx, g)
     local d = LKH_DUNGEONS[g.activityID]
     if not d or not g.key or (ctx.weekly and not ctx.week) then
@@ -130,6 +163,9 @@ function ns.UpgradeFor(ctx, g)
     }
     if u.kind == "can" then
         u.ratio = 1 - (oldScore - low) / 12.5
+        if u.ratio < HARD_RATIO then
+            u.kind = "hard"
+        end
     end
     return u
 end
@@ -181,6 +217,14 @@ local function clock(seconds)
     return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
 end
 
+-- Legion Key History adds the leader's score to Blizzard's group tooltip itself (its "hover
+-- search" setting), and the radar's tooltip starts with Blizzard's.
+local function lkhShowsLeader(H)
+    local hooks, settings = H.scoreHooks, H.settings
+    return type(hooks) == "table" and hooks.LFGListUtil_SetSearchEntryTooltip and type(settings) == "table"
+        and settings.hoverSearch and true or false
+end
+
 -- Tooltip lines: the leader's score, the player's best run in g's dungeon, and what timing this
 -- key would add.
 function ns.AddScoreLines(g, ctx)
@@ -188,7 +232,10 @@ function ns.AddScoreLines(g, ctx)
         return
     end
     local d = LKH_DUNGEONS[g.activityID]
-    local score, hex, scoreText, rank = ns.LeaderScore(ctx, g.leader)
+    local score, hex, scoreText, rank
+    if not lkhShowsLeader(ctx.H) then
+        score, hex, scoreText, rank = ns.LeaderScore(ctx, g.leader)
+    end
     if not d and not score then
         return
     end
@@ -233,13 +280,17 @@ function ns.AddScoreLines(g, ctx)
     elseif u.kind == "will" then
         line(string.format(L["Timing this +%d adds +%.1f to +%.1f IO."], g.key, u.minGain, u.maxGain), green)
     else
+        local c = u.kind == "can" and yellow or grey
         local timer = timerOf(d.map)
         if timer then
             line(string.format(L["Adds up to +%.1f IO, only if timed in %s (timer %s)."], u.maxGain,
-                clock(timer * u.ratio), clock(timer)), yellow)
+                clock(timer * u.ratio), clock(timer)), c)
         else
             line(string.format(L["Adds up to +%.1f IO, only if timed with %d%% of the timer to spare."], u.maxGain,
-                math.ceil((1 - u.ratio) * 100)), yellow)
+                math.ceil((1 - u.ratio) * 100)), c)
+        end
+        if u.kind == "hard" then
+            line(L["Faster than a +2 chest: not highlighted."], grey)
         end
     end
 end

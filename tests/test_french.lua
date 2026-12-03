@@ -21,7 +21,8 @@ press(SlashCmdList.MYTHICPLUSRADAR, "")
 window = MythicPlusRadarFrame
 check(window._shown, "/mp opens the window")
 check(textOf("^Recherche%.%.%.") ~= nil, "status in French: " .. tostring(textOf("Recherche")))
-check(textOf("^Exclure :$") and textOf("^Avec :$") and textOf("^Besoin :$") and textOf("^Donjon$"), "labels and columns in French")
+check(textOf("^Exclure :$") and textOf("^Avec :$") and textOf("^Besoin :$") and textOf("^Donjon$") and textOf("^Clés de$"),
+    "labels and columns in French")
 check(button("^Actualiser$") and button("^Effacer$") and button("^Tri : clé haute d'abord$"), "buttons in French")
 
 setResults({
@@ -51,13 +52,15 @@ check(tip:find("Healer: |cff808080libre|r", 1, true) and tip:find("Damage: |cff6
 check(tip:find("Legion Key History, semaine Tyrannique :", 1, true) and tip:find("Score du chef : ", 1, true)
     and tip:find("Votre meilleure clé Court of Stars (Tyrannique) : +14 (155.0).", 1, true)
     and tip:find("Ce +15 dans les temps ajoute de +3.8 à +10.0 IO.", 1, true), "Legion Key History lines in French:\n" .. tip)
-check(tip:find("Clic : postuler. Clic droit : chuchoter au chef ou le masquer.", 1, true), "click hint in French")
+check(tip:find("Clic : postuler. Clic droit : options.", 1, true), "click hint in French")
 
 click(rowByKey("+15"), "RightButton")
-check(rawget(MythicPlusRadarMenu.whisper, "text")._text == "Chuchoter à Alice" and rawget(MythicPlusRadarMenu.cancel, "text")._text == "Annuler",
-    "menu in French")
-click(MythicPlusRadarMenu.hide)
-check(chat[#chat]:find("Les groupes de Alice sont masqués", 1, true) and textOf("1 chefs masqués") ~= nil, "hidden leader messages in French")
+check(menuItem("^Chuchoter à Alice$") and menuItem("^Masquer les groupes de Alice$") and menuItem("^Fermer$"), "menu in French")
+click(menuItem("^Masquer les groupes de Alice$"))
+check(chat[#chat]:find("Les groupes de Alice sont masqués. Le bouton Chefs masqués les réaffiche.", 1, true)
+    and button("^Chefs masqués %(1%)$"), "hidden leader message and button in French")
+click(button("^Chefs masqués"))
+check(menuItem("^Réafficher les groupes de Alice$") and menuItem("^Tout réafficher$"), "hidden leaders menu in French")
 
 level = 100; tick()
 check(textOf("ne s'affichent qu'aux personnages de niveau 110") ~= nil, "level note in French")

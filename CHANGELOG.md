@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.1.0
+
+- A minimap button opens and closes the window. Drag it around the minimap; untick "Minimap
+  button" in the radar to hide it.
+- Groups with friends or guild mates are tagged `[friend]`, and groups led by someone on your
+  ignore list are tagged `[ignored]` with the leader's name in red.
+- Shorter tooltips on the window's buttons and boxes.
+- The radar replaces the Group Finder's list of Dungeons groups (Premade Groups): Find a Group on
+  Dungeons, or opening the Group Finder on that list, opens the radar instead. A "Group Finder"
+  button in the radar opens the Group Finder itself. Untick "Replace Group Finder" in the radar to
+  keep the Group Finder's own list, which then has a "Mythic+ Radar" button to open the radar.
+  The first time it happens, a chat line says so.
+- The list no longer moves between refreshes: groups are updated in their line, and a group taken
+  down is greyed out (`[delisted]`) until the next refresh. A click is ignored if a refresh has
+  just put another group under the mouse.
+- Better key levels: counts like "LF2M", "2/5", "1 heal" or "2 chest" are no longer read as the
+  key, and a "+15" in the comment counts when the title has none.
+- Word filters match the start of words, take commas or spaces, and also search the dungeon's name
+  and its short names (`cos`, `brh`, `hov`...).
+- New filter: key levels from ... to ...
+- The Needs roles are saved for each character, starting with its specialization's role. (The
+  roles ticked in 1.0.0 are reset.)
+- The right-click menu can cancel your application to a group. Its last item is now "Close".
+- Hidden leaders have their own button, which shows them again one by one or all at once; Clear no
+  longer shows them.
+- The item level a group asks for is red when it is above yours.
+- With Legion Key History: a new "IO gain first" sort; keys that need a run faster than a +2
+  chest are no longer highlighted; when the game says which week it is, the week button can't
+  change it, and a week set by hand lapses after 7 days or when Legion Key History's file shows a
+  newer week; the leader's score isn't shown twice in the tooltip when Legion Key History adds it
+  there itself.
+- The window now sits at the same level as the game's other windows instead of always on top.
+
 ## 1.0.0
 
 First release.

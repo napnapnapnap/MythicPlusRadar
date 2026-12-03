@@ -1,15 +1,22 @@
 -- UI: the window. Its rows show the filtered groups (ns.visible). Hovering one shows Blizzard's
 -- group tooltip plus its composition and, with Legion Key History, the leader's score and what
 -- the key adds to the player's; clicking one opens Blizzard's sign-up dialog; right-clicking one
--- opens a small menu (whisper or hide the leader).
+-- opens a small menu (whisper or hide the leader, cancel the application). The Group Finder's
+-- Dungeons list (Find a Group, or the Group Finder opening on it) closes the Group Finder and
+-- opens the window in its place.
+--
+-- The list is filtered and sorted again (ns.Redraw) when results arrive or a filter changes. In
+-- between (the 1-second ticker, a group's update), rows keep their groups and only their texts
+-- change (ns.Repaint), so the row under the mouse doesn't move.
 
 local ADDON, ns = ...
 local L = ns.L
 
 local NUM_ROWS = 14
 local ROW_HEIGHT = 24
-local WIDTH, HEIGHT = 880, 476
-local LIST_TOP = -108 -- top of the first row, from the window's top
+local WIDTH, HEIGHT = 880, 506
+local LIST_TOP = -138 -- top of the first row, from the window's top
+local CLICK_GUARD = 0.5 -- seconds a row ignores left clicks after its group changed under the mouse
 
 -- Columns: x from the row's left edge, and width.
 local COLUMNS = {
@@ -23,11 +30,12 @@ local COLUMNS = {
     age     = { x = 792, w = 40,  label = L["Age"] },
 }
 
-local SORTS = { "keydesc", "keyasc", "newest" }
+local SORTS = { "keydesc", "keyasc", "newest", "gain" } -- "gain" needs Legion Key History
 local SORT_LABELS = {
     keydesc = L["Sort: key, high first"],
     keyasc = L["Sort: key, low first"],
     newest = L["Sort: newest first"],
+    gain = L["Sort: IO gain first"],
 }
 
 -- Role order of the Group Finder's role icons.
@@ -35,13 +43,16 @@ local ROLE_ORDER = { "TANK", "HEALER", "DAMAGER" }
 local ROLE_LABELS = { TANK = TANK or "Tank", HEALER = HEALER or "Healer", DAMAGER = DAMAGER or "Damage" }
 
 -- Row tints: green when timing the key raises the Legion Key History score, yellow when only a
--- fast enough run does.
+-- fast enough run does. None when only a run faster than a +2 chest would ("hard").
 local UPGRADE_TINTS = { will = { 0.1, 0.9, 0.2, 0.16 }, can = { 1, 0.8, 0, 0.12 } }
 
-local frame, scroll, rows, statusText, countText, emptyText, menu
+local frame, scroll, rows, statusText, countText, emptyText, menu, sortButton, hiddenButton
 local upgradesBox, weekButton, gainHeader -- Legion Key History widgets
 local ticker
-local redrawQueued
+local redrawQueued, fullRedrawQueued
+local scrolling -- the player is scrolling the list: rows change under the mouse on purpose
+local openTrigger = "open" -- ns.TrySearch trigger when the window opens (see ns.Toggle)
+local openGroupFinder      -- the Group Finder button's action, defined with the takeover below
 
 function ns.IsOpen()
     return frame ~= nil and frame:IsShown()
@@ -195,31 +206,56 @@ local function showTooltip(row)
         if g.new then
             GameTooltip:AddLine(L["New since the last refresh."], 0.3, 1, 0.3)
         end
+        if ns.IsIgnored(g.leader) then
+            GameTooltip:AddLine(string.format(L["%s is on your ignore list."], escape(g.leader)), 1, 0.25, 0.25)
+        end
         addCompositionLines(g)
         ns.AddScoreLines(g, ns.scoreCtx)
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(L["Click to sign up. Right-click to whisper or hide the leader."], 0.4, 0.8, 1, true)
+    GameTooltip:AddLine(L["Click: sign up. Right-click: options."], 0.4, 0.8, 1, true)
     GameTooltip:Show()
 end
 
-local function fillRow(row, g)
+-- `equipped`: the player's equipped item level, or nil.
+local function fillRow(row, g, equipped)
     local changed = row.resultID ~= g.id
     row.resultID = g.id
+    if changed and not scrolling and MouseIsOver(row) then
+        -- Another group moved under the mouse (not by the player's scrolling): a click aimed at
+        -- the old one shouldn't sign up.
+        row.changedAt = GetTime()
+    end
     row.key:SetText(g.key and ("+" .. g.key) or "-")
     row.dungeon:SetText(g.dungeon)
 
-    local title = escape(g.title)
-    local tag = g.app and ns.APP_TAGS[g.app] or (g.autoAccept and "|cff66ccff[" .. L["auto"] .. "]|r")
-    if tag then
-        title = tag .. " " .. title
+    -- Gone since the last refresh: greyed out until the next one takes it away.
+    local gone = g.delisted and not g.app
+    row:SetAlpha(gone and 0.4 or 1)
+
+    -- Tags before the title: our application (or delisted), an ignored leader, friends in the
+    -- group, auto-accept.
+    local ignored = ns.IsIgnored(g.leader)
+    local tags = {}
+    local status = g.app and ns.APP_TAGS[g.app] or (gone and ns.DELISTED_TAG)
+    if status then
+        tags[#tags + 1] = status
     end
+    if ignored then
+        tags[#tags + 1] = ns.IGNORED_TAG
+    end
+    if g.friends > 0 then
+        tags[#tags + 1] = ns.FRIEND_TAG
+    end
+    if g.autoAccept and not status then
+        tags[#tags + 1] = "|cff66ccff[" .. L["auto"] .. "]|r"
+    end
+    tags[#tags + 1] = escape(g.title)
+    local title = table.concat(tags, " ")
     if g.comment ~= "" then
         title = title .. "  |cff999999" .. escape(g.comment) .. "|r"
     end
     row.title:SetText(title)
-    local color = g.friends > 0 and BATTLENET_FONT_COLOR or HIGHLIGHT_FONT_COLOR
-    row.title:SetTextColor(color.r, color.g, color.b)
 
     if pcall(LFGListGroupDataDisplay_Update, row.display, g.activityID, g.counts, false) then
         row.display:Show()
@@ -228,9 +264,17 @@ local function fillRow(row, g)
         row.display:Hide()
     end
     row.ilvl:SetText(g.ilvl > 0 and math.floor(g.ilvl) or "")
+    if equipped and g.ilvl > equipped then
+        row.ilvl:SetTextColor(1, 0.25, 0.25) -- more than the player has equipped
+    else
+        row.ilvl:SetTextColor(1, 1, 1)
+    end
 
-    -- The leader, after their Legion Key History score when it knows them.
+    -- The leader (in red when ignored), after their Legion Key History score when it knows them.
     local leader = g.leader and escape(g.leader) or "|cff808080?|r"
+    if ignored then
+        leader = "|cffff4040" .. leader .. "|r"
+    end
     local score, hex, scoreText = ns.LeaderScore(ns.scoreCtx, g.leader)
     row.leader:SetText(score and (hex .. scoreText .. "|r " .. leader) or leader)
 
@@ -243,8 +287,8 @@ local function fillRow(row, g)
     end
 
     local u = g.upgrade
-    if u then
-        local t = UPGRADE_TINTS[u.kind]
+    local t = u and UPGRADE_TINTS[u.kind]
+    if t then
         row.tint:SetColorTexture(t[1], t[2], t[3], t[4])
         row.tint:Show()
         if u.kind == "will" then
@@ -267,10 +311,11 @@ local function updateRows()
     local n = #visible
     FauxScrollFrame_Update(scroll, n, NUM_ROWS, ROW_HEIGHT)
     local offset = math.min(FauxScrollFrame_GetOffset(scroll) or 0, math.max(0, n - NUM_ROWS))
+    local _, equipped = GetAverageItemLevel()
     for i = 1, NUM_ROWS do
         local row, g = rows[i], visible[offset + i]
         if g then
-            fillRow(row, g)
+            fillRow(row, g, tonumber(equipped))
             row:Show()
         else
             if GameTooltip:GetOwner() == row then
@@ -295,9 +340,10 @@ local function updateRows()
     end
 end
 
--- The Legion Key History widgets show only when that addon is loaded.
-local function updateScoreWidgets()
-    if not (upgradesBox and weekButton and gainHeader) then
+-- The widgets that depend on Legion Key History (shown only when that addon is loaded), the sort
+-- button and the Hidden leaders button.
+local function updateWidgets()
+    if not (upgradesBox and weekButton and gainHeader and sortButton and hiddenButton) then
         return -- the window is still being built
     end
     local ctx = ns.scoreCtx
@@ -307,39 +353,72 @@ local function updateScoreWidgets()
     if ctx and ctx.weekly then
         local name = ctx.week and string.format(L["%s week"], ns.WEEK_NAMES[ctx.week]) or L["Week unknown"]
         weekButton:SetText(ns.db.week == "auto" and name or string.format(L["%s (set)"], name))
+        -- The game says which week it is: nothing to set.
+        if ctx.weekFromGame then
+            weekButton:Disable()
+        else
+            weekButton:Enable()
+        end
     end
-end
+    sortButton:SetText(SORT_LABELS[ns.SortMode()] or SORT_LABELS.keydesc)
 
-local function countLine()
-    local text = string.format(L["%d shown / %d groups"], #ns.visible, ns.listed)
     local hidden = 0
     for _ in pairs(ns.db.hiddenLeaders) do
         hidden = hidden + 1
     end
+    hiddenButton:SetText(string.format(L["Hidden leaders (%d)"], hidden))
     if hidden > 0 then
-        text = text .. "  -  " .. string.format(L["%d leaders hidden"], hidden)
+        hiddenButton:Enable()
+    else
+        hiddenButton:Disable()
     end
-    return text
 end
 
+local function paint()
+    updateRows()
+    updateWidgets()
+    statusText:SetText(statusLine())
+    countText:SetText(string.format(L["%d shown / %d groups"], #ns.visible, ns.listed))
+end
+
+-- Filters and sorts the list again, then shows it.
 function ns.Redraw()
     if not ns.IsOpen() then
         return
     end
     ns.Refilter()
-    updateRows()
-    updateScoreWidgets()
-    statusText:SetText(statusLine())
-    countText:SetText(countLine())
+    paint()
 end
 
--- One redraw at the next frame, however many updates arrive before it.
-function ns.QueueRedraw()
+-- Shows the same groups in the same rows, with their latest details (ages, members, scores,
+-- delisting).
+function ns.Repaint()
+    if not ns.IsOpen() then
+        return
+    end
+    if ns.IsStale() then
+        ns.Redraw() -- the groups were read again: the rows' groups are gone
+        return
+    end
+    ns.Rescore()
+    paint()
+end
+
+-- One repaint at the next frame, however many updates arrive before it; a redraw if `full`
+-- (the list itself changed).
+function ns.QueueRedraw(full)
+    fullRedrawQueued = fullRedrawQueued or full
     if not redrawQueued then
         redrawQueued = true
         C_Timer.After(0, function()
             redrawQueued = false
-            ns.Redraw()
+            local redraw = fullRedrawQueued
+            fullRedrawQueued = false
+            if redraw then
+                ns.Redraw()
+            else
+                ns.Repaint()
+            end
         end)
     end
 end
@@ -366,18 +445,19 @@ local function signUp(id)
     LFGListApplicationDialog_Show(LFGListApplicationDialog, id)
 end
 
--- Every second while the window is open: ages move, and the age filter and countdown with them.
--- It never searches: the game blocks searches from a timer.
+-- Every second while the window is open: ages and the countdown move. It never searches (the
+-- game blocks searches from a timer) and never moves rows.
 local function tick()
     ns.CheckTimeout()
-    ns.Redraw()
+    ns.Repaint()
 end
 
 -- ---------------------------------------------------------------------------
--- Right-click menu: whisper or hide the leader
+-- Menus: a group's right-click menu, and the hidden leaders
 -- ---------------------------------------------------------------------------
 
 local MENU_WIDTH, ITEM_HEIGHT = 220, 18
+local MAX_HIDDEN_ITEMS = 20 -- hidden leaders listed in their menu ("Show all" shows the rest)
 
 local function hideMenu()
     if menu then
@@ -423,64 +503,122 @@ local function createMenu()
         end
     end)
     m.CloseSoon = closeSoon
-
-    local function item(i, onClick)
-        local b = CreateFrame("Button", nil, m)
-        b:SetSize(MENU_WIDTH - 12, ITEM_HEIGHT)
-        b:SetPoint("TOPLEFT", 6, -24 - (i - 1) * ITEM_HEIGHT)
-        b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        b.text:SetPoint("LEFT", 6, 0)
-        b:SetScript("OnClick", function()
-            m:Hide()
-            onClick(m.leader)
-        end)
-        b:SetScript("OnLeave", closeSoon)
-        return b
-    end
-    m.whisper = item(1, function(leader)
-        ChatFrame_OpenChat("/w " .. leader .. " ")
-    end)
-    m.hide = item(2, function(leader)
-        ns.db.hiddenLeaders[leader:lower()] = true
-        ns.say(string.format(L["%s's groups are hidden. The Clear button shows them again."], leader))
-        ns.Redraw()
-    end)
-    m.cancel = item(3, function() end)
-    m.cancel.text:SetText(L["Cancel"])
-    m:SetSize(MENU_WIDTH, 24 + 3 * ITEM_HEIGHT + 8)
+    m.items = {}
     tinsert(UISpecialFrames, "MythicPlusRadarMenu") -- Escape closes it
     m:Hide()
     return m
 end
 
-local function showMenu(row)
-    local g = row.resultID and ns.byId[row.resultID]
-    if not g then
-        return
+-- The menu's i-th item, made the first time it is needed.
+local function menuItem(i)
+    local b = menu.items[i]
+    if b then
+        return b
     end
+    b = CreateFrame("Button", nil, menu)
+    b:SetSize(MENU_WIDTH - 12, ITEM_HEIGHT)
+    b:SetPoint("TOPLEFT", 6, -24 - (i - 1) * ITEM_HEIGHT)
+    b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("LEFT", 6, 0)
+    b:SetScript("OnClick", function(self)
+        menu:Hide()
+        if self.action then
+            self.action()
+        end
+    end)
+    b:SetScript("OnLeave", menu.CloseSoon)
+    menu.items[i] = b
+    return b
+end
+
+-- Opens the menu at the mouse. `entries`: { text, action (nil: just closes), disabled }.
+local function showMenu(title, entries)
     menu = menu or createMenu()
-    local leader = g.leader
-    menu.leader = leader
-    menu.title:SetText(g.dungeon .. (g.key and (" +" .. g.key) or ""))
-    for _, b in ipairs({ menu.whisper, menu.hide }) do
-        if leader then
-            b:Enable()
-            b.text:SetTextColor(1, 1, 1)
-        else
+    menu.title:SetText(title)
+    for i, e in ipairs(entries) do
+        local b = menuItem(i)
+        b.text:SetText(e.text)
+        b.action = e.action or false
+        if e.disabled then
             b:Disable()
             b.text:SetTextColor(0.5, 0.5, 0.5)
+        else
+            b:Enable()
+            b.text:SetTextColor(1, 1, 1)
         end
+        b:Show()
     end
-    local name = leader and escape(leader) or "?"
-    menu.whisper.text:SetText(string.format(L["Whisper %s"], name))
-    menu.hide.text:SetText(string.format(L["Hide %s's groups"], name))
+    for i = #entries + 1, #menu.items do
+        menu.items[i]:Hide()
+    end
+    menu:SetSize(MENU_WIDTH, 24 + #entries * ITEM_HEIGHT + 8)
     local x, y = GetCursorPosition()
     local scale = UIParent:GetEffectiveScale()
     menu:ClearAllPoints()
     menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale - 8, y / scale + 8)
     menu:Show()
     menu.CloseSoon()
+end
+
+local function hideLeader(leader)
+    ns.db.hiddenLeaders[leader:lower()] = leader
+    ns.say(string.format(L["%s's groups are hidden. The Hidden leaders button shows them again."], leader))
+    ns.Redraw()
+end
+
+-- A group's right-click menu: whisper or hide its leader, cancel our application.
+local function groupMenu(row)
+    local g = row.resultID and ns.byId[row.resultID]
+    if not g then
+        return
+    end
+    local leader = g.leader
+    local name = leader and escape(leader) or "?"
+    local entries = {
+        { text = string.format(L["Whisper %s"], name), disabled = not leader, action = function()
+            ChatFrame_OpenChat("/w " .. leader .. " ")
+        end },
+        { text = string.format(L["Hide %s's groups"], name), disabled = not leader, action = function()
+            hideLeader(leader)
+        end },
+    }
+    if g.app == "applied" then
+        local id = g.id
+        entries[#entries + 1] = { text = L["Cancel my application"], action = function()
+            ns.CancelApplication(id)
+        end }
+    end
+    entries[#entries + 1] = { text = L["Close"] }
+    showMenu(g.dungeon .. (g.key and (" +" .. g.key) or ""), entries)
+end
+
+-- The Hidden leaders button's menu: show one leader's groups again, or everyone's.
+local function hiddenMenu()
+    local db, names = ns.db, {}
+    for key, name in pairs(db.hiddenLeaders) do
+        names[#names + 1] = type(name) == "string" and name or key -- before 1.1.0: true
+    end
+    if #names == 0 then
+        return
+    end
+    table.sort(names, function(a, b)
+        return a:lower() < b:lower()
+    end)
+    local entries = {}
+    for i = 1, math.min(#names, MAX_HIDDEN_ITEMS) do
+        local name = names[i]
+        entries[i] = { text = string.format(L["Show %s's groups"], escape(name)), action = function()
+            db.hiddenLeaders[name:lower()] = nil
+            ns.Redraw()
+        end }
+    end
+    entries[#entries + 1] = { text = L["Show all"], action = function()
+        wipe(db.hiddenLeaders)
+        ns.Redraw()
+    end }
+    entries[#entries + 1] = { text = L["Close"] }
+    showMenu(L["Hidden leaders"], entries)
 end
 
 -- ---------------------------------------------------------------------------
@@ -502,8 +640,9 @@ local function label(parent, text)
     return fs
 end
 
--- An edit box bound to the setting `key`, placed after `anchor`.
-local function editBox(parent, anchor, width, key, numeric, help)
+-- An edit box bound to the setting `key`, placed after `anchor`. Numeric ones take up to
+-- `maxLetters` digits (default 4).
+local function editBox(parent, anchor, width, key, numeric, help, maxLetters)
     local db = ns.db
     local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     e:SetSize(width, 20)
@@ -511,7 +650,7 @@ local function editBox(parent, anchor, width, key, numeric, help)
     e:SetAutoFocus(false)
     if numeric then
         e:SetNumeric(true)
-        e:SetMaxLetters(4)
+        e:SetMaxLetters(maxLetters or 4)
         e:SetText((tonumber(db[key]) or 0) > 0 and tostring(db[key]) or "")
     else
         e:SetMaxLetters(200)
@@ -531,18 +670,18 @@ local function editBox(parent, anchor, width, key, numeric, help)
     return e
 end
 
--- A check box bound to the setting `key`, placed after `anchor`.
-local function checkBox(parent, anchor, gap, text, key, help, onClick)
-    local db = ns.db
+-- A check box bound to `store[key]` (store: the settings, by default), placed after `anchor`.
+local function checkBox(parent, anchor, gap, text, key, help, onClick, store)
+    store = store or ns.db
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
     cb:SetPoint("LEFT", anchor, "RIGHT", gap, 0)
     cb.text:SetText(text)
-    cb:SetChecked(db[key])
+    cb:SetChecked(store[key])
     cb:SetScript("OnClick", function(self)
-        db[key] = self:GetChecked() and true or false
+        store[key] = self:GetChecked() and true or false
         if onClick then
-            onClick(db[key])
+            onClick(store[key])
         end
         ns.Redraw()
     end)
@@ -595,14 +734,17 @@ local function createRow(parent, i)
         row.bars[b] = bar
     end
 
+    row.changedAt = 0 -- GetTime() when another group took this row under the mouse
     row:SetScript("OnEnter", showTooltip)
     row:SetScript("OnLeave", GameTooltip_Hide)
     row:SetScript("OnClick", function(self, button)
         if button == "RightButton" then
-            showMenu(self)
+            groupMenu(self)
         else
             hideMenu()
-            signUp(self.resultID)
+            if GetTime() - self.changedAt >= CLICK_GUARD then
+                signUp(self.resultID)
+            end
         end
     end)
     row:EnableMouseWheel(true)
@@ -625,7 +767,7 @@ local function createWindow()
     local f = CreateFrame("Frame", "MythicPlusRadarFrame", UIParent, "BasicFrameTemplateWithInset")
     frame = f
     f:SetSize(WIDTH, HEIGHT)
-    f:SetFrameStrata("HIGH")
+    f:SetFrameStrata("MEDIUM")
     f:SetToplevel(true)
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -654,6 +796,20 @@ local function createWindow()
         db.pos = { point, relativePoint, x, y }
     end)
 
+    -- In the title bar: opens Blizzard's Group Finder, which the radar replaces on its Dungeons list.
+    local finderButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    finderButton:SetNormalFontObject("GameFontNormalSmall")
+    finderButton:SetHighlightFontObject("GameFontHighlightSmall")
+    finderButton:SetText(L["Group Finder"])
+    local finderText = finderButton:GetFontString()
+    finderButton:SetSize((finderText and finderText:GetStringWidth() or 80) + 20, 18)
+    finderButton:SetPoint("TOPLEFT", 6, -3)
+    finderButton:SetFrameLevel(drag:GetFrameLevel() + 1)
+    finderButton:SetScript("OnClick", function()
+        openGroupFinder()
+    end)
+    tooltipOn(finderButton, L["Open the Group Finder."])
+
     -- A click anywhere on the window lets a due search run.
     local function onClick()
         hideMenu()
@@ -666,15 +822,15 @@ local function createWindow()
     local excludeLabel = label(f, L["Exclude words:"])
     excludeLabel:SetPoint("TOPLEFT", 16, -38)
     local exclude = editBox(f, excludeLabel, 170, "exclude", false,
-        L["Hide groups whose title or comment contains any of these words. Separate them with commas."])
+        L["Hide groups with any of these words. Separate them with commas or spaces."])
     local includeLabel = label(f, L["Only with:"])
     includeLabel:SetPoint("LEFT", exclude, "RIGHT", 18, 0)
     local include = editBox(f, includeLabel, 170, "include", false,
-        L["Show only groups whose title or comment contains at least one of these words. Separate them with commas. Leave empty to show every group."])
+        L["Show only groups with one of these words, like cos or brh."])
     local ageLabel = label(f, L["Hide older than"])
     ageLabel:SetPoint("LEFT", include, "RIGHT", 18, 0)
     local age = editBox(f, ageLabel, 34, "maxAge", true,
-        L["Hide groups listed more than this many minutes ago. Leave empty to show every group."])
+        L["Hide groups listed more than this many minutes ago."])
     local minLabel = label(f, L["min"])
     minLabel:SetPoint("LEFT", age, "RIGHT", 6, 0)
 
@@ -682,44 +838,48 @@ local function createWindow()
     clear:SetSize(80, 22)
     clear:SetPoint("TOPRIGHT", -16, -36)
     clear:SetText(L["Clear"])
-    tooltipOn(clear, L["Clear the words, the age limit, the roles and the hidden leaders."])
+    tooltipOn(clear, L["Clear the filters and the roles."])
 
     -- Second filter row: roles, sort, auto-refresh, upgrades, refresh.
     local needsLabel = label(f, L["Needs:"])
     needsLabel:SetPoint("TOPLEFT", 16, -68)
-    local roleHelp = L["Show only groups with a free slot for at least one of the ticked roles. Tick none to show every group."]
-    local tank = checkBox(f, needsLabel, 6, L["Tank"], "tank", roleHelp)
-    local healer = checkBox(f, tank.text, 10, L["Healer"], "healer", roleHelp)
-    local dps = checkBox(f, healer.text, 10, L["DPS"], "dps", roleHelp)
+    local roleHelp = L["Show only groups with a free spot for a ticked role. Saved per character."]
+    local roles = ns.Roles()
+    local tank = checkBox(f, needsLabel, 6, L["Tank"], "TANK", roleHelp, nil, roles)
+    local healer = checkBox(f, tank.text, 10, L["Healer"], "HEALER", roleHelp, nil, roles)
+    local dps = checkBox(f, healer.text, 10, L["DPS"], "DAMAGER", roleHelp, nil, roles)
 
-    local sortButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    sortButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     sortButton:SetSize(150, 22)
     sortButton:SetPoint("LEFT", dps.text, "RIGHT", 18, 0)
     sortButton:SetText(SORT_LABELS[db.sort] or SORT_LABELS.keydesc)
-    sortButton:SetScript("OnClick", function(self)
-        local nextSort = SORTS[1]
+    sortButton:SetScript("OnClick", function()
+        -- The next sort; sorting by gain needs Legion Key History.
+        local current, nextSort = ns.SortMode(), SORTS[1]
         for i, s in ipairs(SORTS) do
-            if s == db.sort then
+            if s == current then
                 nextSort = SORTS[i % #SORTS + 1]
             end
         end
+        if nextSort == "gain" and not ns.scoreCtx then
+            nextSort = SORTS[1]
+        end
         db.sort = nextSort
-        self:SetText(SORT_LABELS[nextSort])
         ns.Redraw()
     end)
-    tooltipOn(sortButton, L["Click to switch between: key level high to low, key level low to high, newest first. The key level is the number after a \"+\" in the title, otherwise its first number."])
+    tooltipOn(sortButton, L["Click to change the order."])
 
     local autoBox = checkBox(f, sortButton, 14, string.format(L["Auto-refresh (%d s)"], ns.INTERVAL), "auto",
-        string.format(L["Search again every %d seconds while this window is open.\n\nWoW only lets addons search the Group Finder when you click or scroll their own window, so the search runs at your first click or scroll on this window after the %d seconds.\n\nIt waits while the Group Finder or its sign-up dialog is open."], ns.INTERVAL, ns.INTERVAL),
+        string.format(L["Refresh every %d s, at your next click or scroll on this window."], ns.INTERVAL),
         function(on)
             if on then
                 ns.ClearBlockedTriggers()
             end
         end)
 
-    -- Legion Key History: shown only when that addon is loaded (see updateScoreWidgets).
+    -- Legion Key History: shown only when that addon is loaded (see updateWidgets).
     upgradesBox = checkBox(f, autoBox.text, 14, L["Upgrades only"], "upgradesOnly",
-        L["Show only the groups whose key can raise your Legion Key History score this week (green: any timed run does; yellow: only a fast enough one). Groups you applied to always show."])
+        L["Show only keys that can raise your Legion Key History score."])
 
     local refresh = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     refresh:SetSize(80, 22)
@@ -730,16 +890,39 @@ local function createWindow()
         ns.Redraw()
     end)
 
+    -- Third row: key levels, the Group Finder takeover, the minimap button, hidden leaders.
+    local keysLabel = label(f, L["Keys from"])
+    keysLabel:SetPoint("TOPLEFT", 16, -98)
+    local keyHelp = L["Show only keys in this range. Either box can stay empty."]
+    local minKey = editBox(f, keysLabel, 28, "minKey", true, keyHelp, 2)
+    local toLabel = label(f, L["to"])
+    toLabel:SetPoint("LEFT", minKey, "RIGHT", 6, 0)
+    local maxKey = editBox(f, toLabel, 28, "maxKey", true, keyHelp, 2)
+
+    -- The radar opens instead of the Group Finder's Dungeons list (see the takeover below).
+    local replaceBox = checkBox(f, maxKey, 24, L["Replace Group Finder"], "replaceFinder",
+        L["Open this window instead of the Group Finder's Dungeons list."])
+    checkBox(f, replaceBox.text, 14, L["Minimap button"], "minimapButton", L["Show a minimap button that opens this window."],
+        function()
+            ns.UpdateMinimapButton()
+        end)
+
+    hiddenButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    hiddenButton:SetSize(150, 22)
+    hiddenButton:SetPoint("TOPRIGHT", -16, -96)
+    hiddenButton:SetMotionScriptsWhileDisabled(true)
+    hiddenButton:SetScript("OnClick", hiddenMenu)
+    tooltipOn(hiddenButton, L["Show the hidden leaders' groups again."])
+
     clear:SetScript("OnClick", function()
-        exclude:SetText("")
-        include:SetText("")
-        age:SetText("")
+        for _, box in ipairs({ exclude, include, age, minKey, maxKey }) do
+            box:SetText("")
+        end
         for _, cb in ipairs({ tank, healer, dps }) do
             cb:SetChecked(false)
         end
-        db.exclude, db.include, db.maxAge = "", "", 0
-        db.tank, db.healer, db.dps = false, false, false
-        wipe(db.hiddenLeaders)
+        db.exclude, db.include, db.maxAge, db.minKey, db.maxKey = "", "", 0, 0, 0
+        roles.TANK, roles.HEALER, roles.DAMAGER = false, false, false
         ns.Redraw()
     end)
 
@@ -759,7 +942,9 @@ local function createWindow()
     scroll:SetPoint("BOTTOMRIGHT", f, "TOPLEFT", WIDTH - 34, LIST_TOP - NUM_ROWS * ROW_HEIGHT)
     scroll.ScrollBar.scrollStep = ROW_HEIGHT * 3
     scroll:SetScript("OnVerticalScroll", function(self, offset)
+        scrolling = true
         FauxScrollFrame_OnVerticalScroll(self, offset, ROW_HEIGHT, updateRows)
+        scrolling = false
     end)
     rows = {}
     for i = 1, NUM_ROWS do
@@ -781,17 +966,21 @@ local function createWindow()
     weekButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     weekButton:SetSize(160, 20)
     weekButton:SetPoint("BOTTOMRIGHT", -190, 8)
+    weekButton:SetMotionScriptsWhileDisabled(true) -- its tooltip still shows when the game says
     local function weekTooltip(self)
-        local week, source = ns.CurrentWeek()
+        local week, source, fromGame = ns.CurrentWeek()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(L["Week for the Legion Key History score"], 1, 1, 1)
-        GameTooltip:AddLine(week and (ns.WEEK_NAMES[week] .. ", " .. source .. ".") or L["Unknown: neither the game nor Legion Key History's file says."], 1, 0.82, 0, true)
-        GameTooltip:AddLine(L["A dungeon adds half its best Fortified key and half its best Tyrannical key, so a group is rated against your best run of this week's type."], 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine(L["Click to switch: automatic, Fortified, Tyrannical."], 0.4, 0.8, 1, true)
+        GameTooltip:AddLine(week and (ns.WEEK_NAMES[week] .. ", " .. source .. ".") or L["Unknown: the game and Legion Key History don't say."], 1, 0.82, 0, true)
+        if not fromGame then
+            GameTooltip:AddLine(L["A week you set lasts up to 7 days."], 0.8, 0.8, 0.8, true)
+            GameTooltip:AddLine(L["Click to switch: automatic, Fortified, Tyrannical."], 0.4, 0.8, 1, true)
+        end
         GameTooltip:Show()
     end
     weekButton:SetScript("OnClick", function(self)
         db.week = (db.week == "auto" and "fort") or (db.week == "fort" and "tyr") or "auto"
+        db.weekSetAt = time()
         ns.Redraw()
         weekTooltip(self)
     end)
@@ -801,8 +990,9 @@ local function createWindow()
     f:SetScript("OnShow", function()
         ns.Rebuild()
         ticker = C_Timer.NewTicker(1, tick)
-        -- /mp is typed with Enter: a key press, so a due search may run right away.
-        ns.TrySearch("open")
+        -- /mp is typed with Enter, the Group Finder opens on a key press or click: a due search
+        -- may run right away.
+        ns.TrySearch(openTrigger)
         ns.Redraw()
     end)
     f:SetScript("OnHide", function()
@@ -820,14 +1010,18 @@ local function createWindow()
     f:Hide()
 end
 
-function ns.Toggle()
+-- Opens or closes the window. `trigger`: the ns.TrySearch trigger of the search it may run when
+-- it opens, "open" (/mp and its key binding) by default.
+function ns.Toggle(trigger)
     if not frame then
         createWindow()
     end
     if frame:IsShown() then
         frame:Hide()
     else
+        openTrigger = trigger or "open"
         frame:Show()
+        openTrigger = "open"
     end
 end
 
@@ -843,3 +1037,278 @@ function ns.Refresh()
     ns.Search("key")
     ns.Redraw()
 end
+
+-- ---------------------------------------------------------------------------
+-- Group Finder: the radar replaces its Premade Groups list of Dungeons groups
+-- ---------------------------------------------------------------------------
+-- Two post-hooks, and nothing written to Blizzard's frames (taint):
+--   LFGListCategorySelection_StartFindGroup: Find a Group, after Blizzard has searched.
+--   GroupFinderFrame_ShowGroupFrame: the Group Finder shows a page. Every way it opens on Premade
+--     Groups ends there (its key, its micro button, its tabs, the Premade Groups button, the queue
+--     eye: PVEFrame_ShowFrame -> GroupFinderFrame_Update), after PVEFrame is shown.
+-- Both close the Group Finder and show the radar when the page is the Dungeons list. Otherwise
+-- that list gets a Mythic+ Radar button (a child frame of Blizzard's search panel, shown from a
+-- HookScript on its OnShow).
+
+local bypass = false -- the Group Finder button opened it: left alone until it closes
+local finderShownAt  -- GetTime() when the Group Finder last opened
+
+-- Blizzard's search panel is set to the radar's own search: the Dungeons category, no search
+-- words, the usual filters (LFGListSearchPanel_DoSearch then calls C_LFGList.Search as ns.Search
+-- does).
+local function isDungeonSearch(panel)
+    local box = panel.SearchBox
+    return panel.categoryID == ns.CATEGORY_DUNGEONS
+        and (panel.filters or 0) == 0
+        and panel.preferredFilters == LE_LFG_LIST_FILTER_PVE
+        and box ~= nil and strtrim(box:GetText() or "") == ""
+end
+
+-- Premade Groups is on its Dungeons list, and the player wants the radar there.
+local function replacing()
+    local db, lfg = ns.db, LFGListFrame
+    local panel = lfg and lfg.SearchPanel
+    return db ~= nil and db.replaceFinder and UnitLevel("player") >= ns.MIN_LEVEL
+        and panel ~= nil and lfg.activePanel == panel and isDungeonSearch(panel)
+end
+
+-- Closes the Group Finder and shows the radar, which searches if one is due (it is a key press
+-- or a click; after Find a Group, Blizzard's search is already pending).
+local function showInstead()
+    if PVEFrame and PVEFrame:IsShown() then
+        HideUIPanel(PVEFrame)
+    end
+    if ns.IsOpen() then
+        frame:Raise()
+        ns.Rebuild()
+        ns.TrySearch("finder")
+        ns.Redraw()
+    else
+        ns.Toggle("finder")
+    end
+end
+
+-- The first time the radar opens in the Group Finder's place, a chat line says why.
+local function noticeOnce()
+    if not ns.db.finderNotice then
+        ns.db.finderNotice = true
+        ns.say(L["opens in place of the Group Finder's Dungeons list. Its Group Finder button, at the top left, opens the Group Finder; untick \"Replace Group Finder\" to keep the Group Finder's own list."])
+    end
+end
+
+-- After LFGListCategorySelection_StartFindGroup(self, searchText, questID): Blizzard has cleared
+-- the results, searched and shown its search panel, all in the player's click. That search counts
+-- as ours; searching again would be a second search in the same click.
+local function onFindGroup(_, _, questID)
+    if questID or not replacing() then
+        return
+    end
+    ns.AdoptSearch()
+    noticeOnce()
+    showInstead()
+end
+
+-- After GroupFinderFrame_ShowGroupFrame(frame): the Group Finder shows its page.
+local function onGroupFrameShown()
+    if bypass or not replacing() or not (PVEFrame and PVEFrame:IsShown() and GroupFinderFrame
+        and GroupFinderFrame.selection == LFGListPVEStub and LFGListFrame.SearchPanel:IsVisible()) then
+        return
+    end
+    -- The Group Finder has just opened (its key, micro button or the queue eye toggle it) while
+    -- the radar is open: they close the radar, as they would close the Group Finder.
+    if finderShownAt == GetTime() and ns.IsOpen() then
+        HideUIPanel(PVEFrame)
+        frame:Hide()
+        return
+    end
+    noticeOnce()
+    showInstead()
+end
+
+-- On the Group Finder's own Dungeons list (the setting off, or opened with the Group Finder
+-- button): a Mythic+ Radar button after the category name, which opens the radar in its place.
+-- PremadeGroupsFilter puts its checkbox just left of the Refresh button.
+local radarButton
+
+local function updateRadarButton(panel)
+    if not (UnitLevel("player") >= ns.MIN_LEVEL and panel.categoryID == ns.CATEGORY_DUNGEONS
+        and panel.preferredFilters == LE_LFG_LIST_FILTER_PVE) then
+        if radarButton then
+            radarButton:Hide()
+        end
+        return
+    end
+    if not radarButton then
+        local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+        b:SetNormalFontObject("GameFontNormalSmall")
+        b:SetHighlightFontObject("GameFontHighlightSmall")
+        b:SetText("Mythic+ Radar")
+        local text = b:GetFontString()
+        b:SetSize((text and text:GetStringWidth() or 70) + 20, 20)
+        b:SetScript("OnClick", showInstead)
+        tooltipOn(b, L["Show these groups in Mythic+ Radar."])
+        radarButton = b
+    end
+    local name = panel.CategoryName
+    radarButton:ClearAllPoints()
+    radarButton:SetPoint("LEFT", name, "LEFT", (name and name:GetStringWidth() or 70) + 12, 0)
+    radarButton:Show()
+end
+
+-- The Group Finder button: Blizzard's own window, left alone until it closes.
+function openGroupFinder()
+    frame:Hide()
+    if PVEFrame and not PVEFrame:IsShown() and PVEFrame_ToggleFrame then
+        bypass = true
+        PVEFrame_ToggleFrame()
+        bypass = PVEFrame:IsShown() -- it doesn't open for low-level characters
+    end
+end
+
+if PVEFrame then
+    PVEFrame:HookScript("OnShow", function()
+        finderShownAt = GetTime()
+    end)
+    PVEFrame:HookScript("OnHide", function()
+        bypass = false
+    end)
+end
+if LFGListFrame and LFGListFrame.SearchPanel then
+    LFGListFrame.SearchPanel:HookScript("OnShow", updateRadarButton)
+end
+if type(LFGListCategorySelection_StartFindGroup) == "function" then
+    hooksecurefunc("LFGListCategorySelection_StartFindGroup", onFindGroup)
+end
+if type(GroupFinderFrame_ShowGroupFrame) == "function" then
+    hooksecurefunc("GroupFinderFrame_ShowGroupFrame", onGroupFrameShown)
+end
+
+-- ---------------------------------------------------------------------------
+-- Minimap button: opens or closes the window; drag it around the minimap
+-- ---------------------------------------------------------------------------
+-- Built and placed like LibDBIcon's buttons, without the library: on the minimap's edge, round
+-- or square (GetMinimapShape, which minimap addons define). Its OnUpdate only runs while it is
+-- dragged. Named, so minimap button collectors find it.
+
+-- For each quarter of the minimap (bottom right, bottom left, top right, top left): round?
+local MINIMAP_SHAPES = {
+    ["ROUND"] = { true, true, true, true },
+    ["SQUARE"] = { false, false, false, false },
+    ["CORNER-TOPLEFT"] = { false, false, false, true },
+    ["CORNER-TOPRIGHT"] = { false, false, true, false },
+    ["CORNER-BOTTOMLEFT"] = { false, true, false, false },
+    ["CORNER-BOTTOMRIGHT"] = { true, false, false, false },
+    ["SIDE-LEFT"] = { false, true, false, true },
+    ["SIDE-RIGHT"] = { true, false, true, false },
+    ["SIDE-TOP"] = { false, false, true, true },
+    ["SIDE-BOTTOM"] = { true, true, false, false },
+    ["TRICORNER-TOPLEFT"] = { false, true, true, true },
+    ["TRICORNER-TOPRIGHT"] = { true, false, true, true },
+    ["TRICORNER-BOTTOMLEFT"] = { true, true, false, true },
+    ["TRICORNER-BOTTOMRIGHT"] = { true, true, true, false },
+}
+
+local KEYSTONE_ITEM = 138019 -- Mythic Keystone
+local minimapButton
+
+-- Puts the button on the minimap's edge at the saved angle (degrees, 0 = right).
+local function placeMinimapButton()
+    local angle = math.rad(tonumber(ns.db.minimapAngle) or 225)
+    local x, y, quarter = math.cos(angle), math.sin(angle), 1
+    if x < 0 then
+        quarter = quarter + 1
+    end
+    if y > 0 then
+        quarter = quarter + 2
+    end
+    local shape = MINIMAP_SHAPES[GetMinimapShape and GetMinimapShape() or "ROUND"] or MINIMAP_SHAPES.ROUND
+    local radius = (Minimap:GetWidth() or 140) / 2 + 10
+    if shape[quarter] then
+        x, y = x * radius, y * radius
+    else
+        local diagonal = math.sqrt(2 * radius * radius) - 10
+        x = math.max(-radius, math.min(x * diagonal, radius))
+        y = math.max(-radius, math.min(y * diagonal, radius))
+    end
+    minimapButton:ClearAllPoints()
+    minimapButton:SetPoint("CENTER", Minimap, "CENTER", x, y)
+end
+
+-- While dragging: the angle from the minimap's centre to the cursor.
+local function followCursor()
+    local mx, my = Minimap:GetCenter()
+    local px, py = GetCursorPosition()
+    local scale = Minimap:GetEffectiveScale()
+    if mx and my then
+        ns.db.minimapAngle = math.deg(math.atan2(py / scale - my, px / scale - mx)) % 360
+        placeMinimapButton()
+    end
+end
+
+local function createMinimapButton()
+    local b = CreateFrame("Button", "MythicPlusRadarMinimapButton", Minimap)
+    b:SetFrameStrata("MEDIUM")
+    b:SetFrameLevel(8)
+    b:SetSize(31, 31)
+    b:RegisterForClicks("LeftButtonUp")
+    b:RegisterForDrag("LeftButton")
+    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    local border = b:CreateTexture(nil, "OVERLAY")
+    border:SetSize(53, 53)
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetPoint("TOPLEFT")
+    local background = b:CreateTexture(nil, "BACKGROUND")
+    background:SetSize(20, 20)
+    background:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    background:SetPoint("TOPLEFT", 7, -5)
+    -- The Mythic Keystone's icon, as the game itself gives it; a spyglass if it doesn't.
+    local icon = b:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(17, 17)
+    icon:SetTexture(GetItemIcon and GetItemIcon(KEYSTONE_ITEM) or "Interface\\Icons\\INV_Misc_Spyglass_03")
+    icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
+    icon:SetPoint("TOPLEFT", 7, -6)
+    b.icon = icon
+
+    -- A click: it may search when the window opens, under its own trigger.
+    b:SetScript("OnClick", function()
+        GameTooltip:Hide()
+        ns.Toggle("minimap")
+    end)
+    b:SetScript("OnDragStart", function(self)
+        GameTooltip:Hide()
+        self:LockHighlight()
+        self:SetScript("OnUpdate", followCursor)
+    end)
+    b:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+        self:UnlockHighlight()
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText("Mythic+ Radar", 1, 1, 1)
+        GameTooltip:AddLine(L["Click: open or close. Drag: move."], 0.4, 0.8, 1)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    minimapButton = b
+end
+
+-- Shows or hides the minimap button, as the setting says.
+function ns.UpdateMinimapButton()
+    if not ns.db.minimapButton then
+        if minimapButton then
+            minimapButton:Hide()
+        end
+        return
+    end
+    if not Minimap then
+        return
+    end
+    if not minimapButton then
+        createMinimapButton()
+    end
+    placeMinimapButton()
+    minimapButton:Show()
+end
+
+ns.On("PLAYER_LOGIN", ns.UpdateMinimapButton)

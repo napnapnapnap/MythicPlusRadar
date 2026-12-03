@@ -8,7 +8,7 @@ function GetTime() return now end
 
 local frames = {}
 local chat = {}
-local calls = { search = {}, apply = {}, tooltip = 0, display = 0 }
+local calls = { search = {}, apply = {}, cancel = {}, tooltip = 0, display = 0 }
 
 local MockMT = {}
 local methods = {}
@@ -62,6 +62,8 @@ function methods.GetName(self) return self._name end
 function methods.GetParent(self) return self._parent end
 function methods.GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
 function methods.GetHeight() return 100 end
+function methods.GetWidth() return 140 end
+function methods.GetCenter() return 500, 400 end
 function methods.GetValue() return 0 end
 function methods.CreateFontString(self)
     local fs = mock("FontString")
@@ -81,6 +83,8 @@ function methods.SetPoint(self, ...) self._point = { ... } end
 function methods.GetEffectiveScale() return 1 end
 function methods.Enable(self) self._disabled = false end
 function methods.Disable(self) self._disabled = true end
+function methods.SetAlpha(self, a) self._alpha = a end
+function methods.SetTexture(self, t) self._texture = t end
 
 function CreateFrame(kind, name, parent, template)
     local f = mock(kind)
@@ -138,6 +142,10 @@ function GameTooltip:SetOwner(owner) rawset(self, "_owner", owner) end
 function GameTooltip:GetOwner() return rawget(self, "_owner") end
 
 PVEFrame = mock("Frame"); PVEFrame._shown = false
+Minimap = mock("Frame")
+-- The ignore list: [name] = true.
+local ignoredNames = {}
+function IsIgnored(name) return ignoredNames[name] or false end
 LFGListApplicationDialog = mock("Frame"); LFGListApplicationDialog._shown = false
 
 function LFGListApplicationDialog_Show(_, id) table.insert(calls.apply, id) end
@@ -184,6 +192,16 @@ end
 
 local level, inGroup, isLeader, listed = 110, false, false, false
 function UnitLevel() return level end
+-- The player: name and realm (the roles are saved for each character), specialization (nil: not
+-- known yet), its role, and the equipped item level.
+local player = { name = "Me", realm = "Tauri", spec = nil, role = "DAMAGER", ilvl = 940 }
+function UnitName() return player.name end
+function GetRealmName() return player.realm end
+function GetSpecialization() return player.spec end
+function GetSpecializationRole() return player.role end
+function GetAverageItemLevel() return player.ilvl + 5, player.ilvl end
+-- Item icons: a file ID, as 7.3.5 gives them. 138019 is the Mythic Keystone.
+function GetItemIcon(id) if id == 138019 then return 525134 end end
 function IsInGroup() return inGroup end
 function UnitIsGroupLeader() return isLeader end
 
@@ -234,6 +252,15 @@ C_LFGList = {
         end
         table.insert(calls.search, { cat = cat, terms = terms, filter = filter, preferred = preferred, langs = langs })
     end,
+    -- Withdrawing an application: like Search, only inside a key press or click here.
+    CancelApplication = function(id)
+        if not hardware or blockAll then
+            calls.blocked = calls.blocked + 1
+            fireEvent("ADDON_ACTION_BLOCKED", "MythicPlusRadar", "UNKNOWN()")
+            return
+        end
+        table.insert(calls.cancel, id)
+    end,
     GetSearchResults = function() return #order, order end,
     GetSearchResultInfo = function(id)
         local r = results[id]
@@ -259,7 +286,54 @@ C_LFGList = {
     GetActiveEntryInfo = function() return listed end,
     GetAvailableLanguageSearchFilter = function() return { "enUS", "frFR", "deDE" } end,
     GetLanguageSearchFilter = function() return { enUS = true } end,
+    ClearSearchResults = function() setResults({}) end,
 }
+
+-- Blizzard's Premade Groups panel, reduced to Find a Group: LFGListCategorySelection_StartFindGroup
+-- clears the results, sets the search panel, searches (C_LFGList.Search, like
+-- LFGListSearchPanel_DoSearch) and shows the search panel. Fields are set explicitly: unknown
+-- lower-case keys of a mock are child mocks.
+function HideUIPanel(f) f:Hide() end
+LFGListFrame = mock("Frame")
+LFGListFrame.activePanel = false
+LFGListFrame.CategorySelection = mock("Frame")
+LFGListFrame.CategorySelection.selectedCategory = 2
+LFGListFrame.CategorySelection.selectedFilters = 0
+LFGListFrame.SearchPanel = mock("Frame")
+LFGListFrame.SearchPanel.SearchBox = mock("EditBox")
+LFGListFrame.SearchPanel.CategoryName = mock("FontString")
+LFGListFrame.baseFilters = LE_LFG_LIST_FILTER_PVE -- PvP stub: LE_LFG_LIST_FILTER_PVP
+function LFGListCategorySelection_StartFindGroup(self, searchText, questID)
+    local panel = LFGListFrame.SearchPanel
+    C_LFGList.ClearSearchResults()
+    panel.SearchBox:SetText(searchText or "")
+    panel.categoryID, panel.filters, panel.preferredFilters = self.selectedCategory, self.selectedFilters, LFGListFrame.baseFilters
+    local terms = {}
+    if (searchText or "") ~= "" then terms = { { matches = { searchText } } } end
+    C_LFGList.Search(panel.categoryID, terms, panel.filters, panel.preferredFilters, C_LFGList.GetLanguageSearchFilter())
+    -- LFGListFrame_SetActivePanel: the category list hides, the search panel shows (its OnShow).
+    panel:Hide()
+    LFGListFrame.activePanel = panel
+    panel:Show()
+end
+
+-- The Group Finder's pages (GroupFinderFrame_ShowGroupFrame) and its key / micro button
+-- (PVEFrame_ToggleFrame: closes it, or opens it on its last page).
+GroupFinderFrame = mock("Frame")
+LFGListPVEStub = mock("Frame")
+LFDParentFrame = mock("Frame")
+GroupFinderFrame.selection = LFGListPVEStub
+function GroupFinderFrame_ShowGroupFrame(frame)
+    GroupFinderFrame.selection = frame or GroupFinderFrame.selection
+end
+function PVEFrame_ToggleFrame()
+    if PVEFrame:IsShown() then
+        HideUIPanel(PVEFrame)
+        return
+    end
+    PVEFrame:Show()
+    GroupFinderFrame_ShowGroupFrame(nil)
+end
 
 -- Binding functions and hooksecurefunc.
 local INPUTS = { "MoveForwardStart", "MoveBackwardStart", "StrafeLeftStart", "StrafeRightStart",
@@ -347,6 +421,15 @@ end
 local function button(textPattern)
     for _, f in ipairs(frames) do
         if f._kind == "Button" and f._text and f._text:find(textPattern) then return f end
+    end
+end
+-- A shown item of the right-click menu, by its text.
+local function menuItem(textPattern)
+    local m = rawget(_G, "MythicPlusRadarMenu")
+    for _, f in ipairs(frames) do
+        local t = rawget(f, "text")
+        if m and f._kind == "Button" and f._parent == m and f._shown and t and type(t._text) == "string"
+            and t._text:find(textPattern) then return f end
     end
 end
 

@@ -1,15 +1,28 @@
 fire("ADDON_LOADED", "OtherAddon")
 MythicPlusRadarDB = { allLanguages = true, debug = true, diag = { x = 1 }, diagVersion = "1.3", blockedTriggers = { wheel = true },
-    alert = true, sort = "keyasc" }
+    alert = true, sort = "keyasc", tank = true, healer = false, dps = true }
 fire("ADDON_LOADED", "MythicPlusRadar")
 local old = MythicPlusRadarDB
 check(old.allLanguages == nil and old.debug == nil and old.diag == nil and old.diagVersion == nil and old.blockedTriggers == nil
     and old.alert == nil, "settings of the test builds are removed")
+check(old.tank == nil and old.healer == nil and old.dps == nil and type(old.roles) == "table",
+    "1.0.0's roles for all characters are removed: they are saved for each character now")
 check(old.sort == "keyasc", "existing settings are kept")
 old.sort = "keydesc"
 check(MythicPlusRadarDB and MythicPlusRadarDB.sort == "keydesc" and MythicPlusRadarDB.auto == true, "defaults applied")
 check(SLASH_MYTHICPLUSRADAR1 == "/mp" and SLASH_MYTHICPLUSRADAR2 == "/mpr", "slash commands /mp and /mpr")
-check(next(hooked) == nil, "no hooks on movement, camera or action buttons")
+local hookedInput = false
+for _, name in ipairs(INPUTS) do hookedInput = hookedInput or hooked[name] ~= nil end
+check(not hookedInput, "no hooks on movement, camera or action buttons")
+local hookNames = {}
+for name in pairs(hooked) do hookNames[#hookNames + 1] = name end
+check(#hookNames == 2 and hooked.LFGListCategorySelection_StartFindGroup and hooked.GroupFinderFrame_ShowGroupFrame,
+    "the only hooks are the Group Finder's Find a Group and its page display")
+fire("PLAYER_LOGIN")
+local minimapButton = MythicPlusRadarMinimapButton
+check(minimapButton and minimapButton._shown and minimapButton._parent == Minimap and minimapButton._point[2] == Minimap,
+    "a minimap button at login")
+check(rawget(minimapButton, "icon")._texture == 525134, "its icon is the Mythic Keystone's, from the game")
 
 press(SlashCmdList.MYTHICPLUSRADAR, "") -- typed with Enter
 window = MythicPlusRadarFrame
@@ -46,8 +59,26 @@ check(column("age") == "50m | 2m | 30s | 5s | 1m", "ages: " .. column("age"))
 check(column("title"):find("+7 easy||cffff0000red", 1, true), "pipe in a title is escaped")
 check(column("title"):find("need tank", 1, true), "comment shown after the title")
 check(column("title"):find("[auto]", 1, true), "auto-accept marked")
+check(column("title"):find("[friend]|r +18 no lust", 1, true), "a group with friends or guild mates is tagged")
 check(textOf("5 shown / 5 groups") ~= nil, "count line: " .. tostring(textOf("shown /")))
 check(calls.display > 0, "Blizzard role display used")
+local aliceRow = shownRows()[2]
+check(rawget(aliceRow, "ilvl")._text == 940 and rawget(aliceRow, "ilvl")._color[2] == 1, "an item level the player has: white")
+player.ilvl = 930; tick()
+check(rawget(aliceRow, "ilvl")._color[1] == 1 and rawget(aliceRow, "ilvl")._color[2] == 0.25,
+    "an item level above the player's equipped one: red")
+player.ilvl = 940; tick()
+ignoredNames.Alice = true; tick()
+check(rawget(aliceRow, "title")._text:find("[ignored]|r +15 chest", 1, true) and rawget(aliceRow, "leader")._text == "|cffff4040Alice|r",
+    "an ignored leader: tagged, name in red")
+local ignoreTip = {}
+GameTooltip.AddLine = function(_, t) ignoreTip[#ignoreTip + 1] = tostring(t) end
+aliceRow._scripts.OnEnter(aliceRow)
+GameTooltip.AddLine = nil
+check(table.concat(ignoreTip, "\n"):find("Alice is on your ignore list.", 1, true), "and the tooltip says so")
+ignoredNames.Alice = nil; tick()
+check(not rawget(aliceRow, "title")._text:find("[ignored]", 1, true) and rawget(aliceRow, "leader")._text == "Alice",
+    "not ignored anymore: no tag")
 
 -- The timer and key presses never search; a click or scroll on the window after 10 s does.
 local n = #calls.search
@@ -71,21 +102,44 @@ check(#calls.search == n + 2, "scrolling the list runs the due search")
 fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 now = now + 3
 
--- Filters.
+-- Filters. (Every filter widget redraws; the ticker only repaints the same rows.)
 local db = MythicPlusRadarDB
 db.exclude = "lust, weekly"; tick()
+check(column("key") == "+18 | +15 | +12 | +7 | -", "the ticker doesn't refilter: " .. column("key"))
+ns.Redraw()
 check(column("key") == "+15 | +12 | +7", "exclude words: " .. column("key"))
-db.exclude = ""; db.include = "CHEST, eoa"; tick()
+db.exclude = ""; db.include = "CHEST, eoa"; ns.Redraw()
 check(column("key") == "+15 | +12", "only words (any, case-insensitive): " .. column("key"))
-db.include = ""; db.maxAge = 1; tick()
+db.include = "cos weekly"; ns.Redraw()
+check(column("key") == "+15 | -", "words separated by spaces; dungeon short names (cos): " .. column("key"))
+db.include = "court"; ns.Redraw()
+check(column("key") == "+15", "the dungeon's name counts: " .. column("key"))
+db.include = "est"; ns.Redraw()
+check(column("key") == "", "words match the start of a word only (not chEST): " .. column("key"))
+db.include = "ch, +18"; ns.Redraw()
+check(column("key") == "+18 | +15", "a word's start (ch); \"+18\" anywhere: " .. column("key"))
+db.include = ""; db.minKey = 12; ns.Redraw()
+check(column("key") == "+18 | +15 | +12", "keys from 12: " .. column("key"))
+db.minKey, db.maxKey = 0, 15; ns.Redraw()
+check(column("key") == "+15 | +12 | +7", "keys up to 15, groups without a key level hidden: " .. column("key"))
+db.maxKey = 0; db.maxAge = 1; ns.Redraw()
 check(column("key") == "+12 | +7", "older than 1 min hidden: " .. column("key"))
-db.maxAge = 0; db.tank = true; tick()
+local roles = ns.Roles()
+check(db.roles["Me-Tauri"] == roles and not roles.TANK and not roles.HEALER and not roles.DAMAGER,
+    "roles saved for this character; none ticked when its specialization isn't known")
+db.maxAge = 0; roles.TANK = true; ns.Redraw()
 check(column("key") == "+15", "needs tank: " .. column("key"))
-db.healer = true; tick()
+roles.HEALER = true; ns.Redraw()
 check(column("key") == "+15 | +12 | -", "needs tank or healer: " .. column("key"))
-db.tank, db.healer, db.dps = false, false, true; tick()
+roles.TANK, roles.HEALER, roles.DAMAGER = false, false, true; ns.Redraw()
 check(column("key") == "+18 | +12 | +7", "needs dps: " .. column("key"))
-db.dps = false
+roles.DAMAGER = false
+player.name, player.spec, player.role = "Healz", 2, "HEALER"
+local healz = ns.Roles()
+check(healz ~= roles and healz.HEALER and not healz.TANK and not healz.DAMAGER and db.roles["Healz-Tauri"] == healz,
+    "another character starts with its specialization's role")
+player.name, player.spec = "Me", nil
+ns.Redraw()
 
 local sort = button("^Sort:")
 click(sort)
@@ -95,11 +149,13 @@ check(db.sort == "newest" and column("key") == "+7 | +12 | - | +15 | +18", "sort
 click(sort)
 check(db.sort == "keydesc", "sort cycles back")
 
-db.exclude, db.tank = "x", true
-db.hiddenLeaders.alice = true
+db.exclude, db.minKey, db.maxAge, roles.TANK = "x", 5, 3, true
+db.hiddenLeaders.alice = "Alice"
 click(button("^Clear$"))
-check(db.exclude == "" and db.tank == false and next(db.hiddenLeaders) == nil and #shownRows() == 5,
-    "Clear resets the filters and the hidden leaders")
+check(db.exclude == "" and db.minKey == 0 and db.maxAge == 0 and roles.TANK == false and db.hiddenLeaders.alice == "Alice"
+    and #shownRows() == 4, "Clear resets the filters, not the hidden leaders")
+db.hiddenLeaders.alice = nil; ns.Redraw()
+check(#shownRows() == 5, "all groups back")
 
 -- Late leader name.
 results[2].leader = "Bob"
@@ -107,7 +163,27 @@ fire("LFG_LIST_SEARCH_RESULT_UPDATED", 2)
 check(column("leader"):find("Bob", 1, true), "leader name arriving late is shown")
 results[2].delisted = true
 fire("LFG_LIST_SEARCH_RESULT_UPDATED", 2)
-check(column("key") == "+18 | +15 | +7 | -", "delisted group disappears")
+local goneRow = shownRows()[3]
+check(column("key") == "+18 | +15 | +12 | +7 | -" and rawget(goneRow, "title")._text:find("[delisted]", 1, true)
+    and goneRow._alpha == 0.4, "a delisted group stays in its row, greyed, until the list is redrawn")
+now = now + 1; tick()
+check(column("key") == "+18 | +15 | +12 | +7 | -", "the ticker keeps it there")
+ns.Redraw()
+check(column("key") == "+18 | +15 | +7 | -" and goneRow._alpha == 1, "the next redraw takes it away")
+
+-- A row whose group changed under the mouse ignores left clicks for a moment.
+local firstRow = shownRows()[1]
+mouseOver[firstRow] = true
+click(button("^Sort:")) -- key, low first: another group moves under the mouse
+local appliesBefore = #calls.apply
+click(firstRow)
+check(#calls.apply == appliesBefore, "a click right after another group took the row doesn't sign up")
+now = now + 1
+click(firstRow)
+check(#calls.apply == appliesBefore + 1 and calls.apply[#calls.apply] == 5, "a moment later it does")
+mouseOver[firstRow] = nil
+click(button("^Sort:")); click(button("^Sort:")) -- back to key, high first
+calls.apply = {}
 
 -- Pauses.
 n = #calls.search
@@ -140,8 +216,9 @@ local first = shownRows()[1]
 n = #calls.search
 click(first)
 check(calls.apply[1] == 4 and #calls.search == n, "click opens Blizzard's sign-up dialog for that group, no search")
+local tooltipsBefore = calls.tooltip
 first._scripts.OnEnter(first)
-check(calls.tooltip == 1, "hover shows Blizzard's tooltip")
+check(calls.tooltip == tooltipsBefore + 1, "hover shows Blizzard's tooltip")
 listed = true
 click(first)
 check(#calls.apply == 1 and chat[#chat]:find("listed"), "no sign-up while our group is listed")
@@ -155,9 +232,23 @@ check(chat[#chat]:find("If you were signing up", 1, true), "a block outside a se
 -- Applied groups: tagged, then kept (first, unfiltered) after the server leaves them out.
 results[4].app = "applied"
 fire("LFG_LIST_APPLICATION_STATUS_UPDATED", 4, "applied", "none")
-check(column("title"):find("[applied]|r +18 no lust", 1, true), "the group we applied to is tagged")
+check(column("title"):find("[applied]|r |cff82c5ff[friend]|r +18 no lust", 1, true), "the group we applied to is tagged, before its other tags")
 click(shownRows()[1])
 check(#calls.apply == 1 and chat[#chat]:find("already applied", 1, true), "no second sign-up for it")
+click(shownRows()[2], "RightButton")
+check(MythicPlusRadarMenu._shown and menuItem("^Close$") and not menuItem("^Cancel my application$"),
+    "no Cancel my application for a group we didn't apply to")
+click(shownRows()[1], "RightButton")
+local cancelItem = menuItem("^Cancel my application$")
+check(cancelItem ~= nil and menuItem("^Close$") ~= nil, "the menu of a group we applied to can cancel the application")
+blockAll = true
+click(cancelItem)
+check(#calls.cancel == 0 and chat[#chat]:find("the game blocked cancelling the application", 1, true),
+    "a blocked cancel says so")
+blockAll = false
+click(shownRows()[1], "RightButton")
+click(menuItem("^Cancel my application$"))
+check(calls.cancel[1] == 4 and not MythicPlusRadarMenu._shown, "Cancel my application withdraws it; the menu closes")
 db.exclude = "lust"; db.maxAge = 1
 setResults({
     { id = 11, activity = 466, title = "+16 fresh", age = 5, counts = counts(0, 1, 2), leader = "Carl" },
@@ -251,12 +342,44 @@ local function weekButton()
     end
 end
 
-db.exclude, db.include, db.maxAge, db.tank, db.healer, db.dps = "", "", 0, false, false, false
-tick()
+db.exclude, db.include, db.maxAge = "", "", 0
+roles.TANK, roles.HEALER, roles.DAMAGER = false, false, false
+
+-- Key levels: the number after a "+", else the title's first number that isn't a count, else a
+-- "+" number in the comment.
+setResults({
+    { id = 61, activity = 466, title = "LF1M 2/5 need 1 heal 15", age = 1, counts = counts(1, 0, 2) },
+    { id = 62, activity = 466, title = "+1 dps for 14 cos", age = 2, counts = counts(1, 1, 1) },
+    { id = 63, activity = 466, title = "x2 chest run 16", age = 3, counts = counts(1, 1, 1) },
+    { id = 64, activity = 466, title = "15 chest", age = 4, counts = counts(1, 1, 1) },
+    { id = 65, activity = 466, title = "cos run", comment = "key +17, 2 dps", age = 5, counts = counts(1, 1, 1) },
+    { id = 66, activity = 466, title = "chill run", comment = "need 2 more, 940 ilvl 16", age = 6, counts = counts(1, 1, 1) },
+    { id = 67, activity = 466, title = "2 chest 12", age = 7, counts = counts(1, 1, 1) },
+})
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+check(column("key") == "+17 | +16 | +15 | +15 | +14 | +12 | -", "key levels, not counts: " .. column("key"))
+
+-- Scrolling moves other groups under the mouse on purpose: a click right after it signs up.
+local many = {}
+for i = 1, 16 do
+    many[i] = { id = 100 + i, activity = 466, title = "+" .. (i + 1) .. " many", age = i, counts = counts(1, 1, 1) }
+end
+setResults(many)
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+local topRow = shownRows()[1]
+mouseOver[topRow] = true
+MythicPlusRadarScroll._scripts.OnVerticalScroll(MythicPlusRadarScroll, 2 * 24)
+local appliesNow = #calls.apply
+click(topRow)
+check(rawget(topRow, "key")._text == "+15" and #calls.apply == appliesNow + 1, "a click right after scrolling signs up")
+mouseOver[topRow] = nil
+MythicPlusRadarScroll._scripts.OnVerticalScroll(MythicPlusRadarScroll, 0)
+
+ns.Redraw()
 local upgradesBox = checkBoxNamed("Upgrades only")
 check(upgradesBox and not upgradesBox._shown, "no Upgrades only box without Legion Key History")
 check(headerShown("IO") == false, "no IO column without Legion Key History")
-db.upgradesOnly = true; tick()
+db.upgradesOnly = true; ns.Redraw()
 check(#shownRows() > 0, "Upgrades only is ignored without Legion Key History")
 db.upgradesOnly = false
 
@@ -302,9 +425,17 @@ check(not tip:find("Legion Key History", 1, true), "no score lines for Seat")
 tip = hover("+5")
 check(tip:find("No Neltharion's Lair key (Tyrannical) yet.", 1, true), "tooltip without a run:\n" .. tip)
 
-db.upgradesOnly = true; tick()
+db.upgradesOnly = true; ns.Redraw()
 check(column("key") == "+15 | +12 | +5", "Upgrades only: " .. column("key"))
-db.upgradesOnly = false
+db.upgradesOnly = false; ns.Redraw()
+
+-- Sorting by gain: green groups by their gain, then yellow ones, then the others by key.
+local sortButton = button("^Sort:")
+click(sortButton); click(sortButton); click(sortButton)
+check(db.sort == "gain" and sortButton._text == "Sort: IO gain first" and column("key") == "+5 | +15 | +12 | +20 | +10",
+    "sort by IO gain: " .. column("key"))
+click(sortButton)
+check(db.sort == "keydesc", "and back to key, high first")
 
 -- The leader's score, before their name and in the tooltip.
 LegionKeyHistory.PlayerScore = function(_, name) if name == "A" then return { score = 2150.4 } end end
@@ -316,6 +447,15 @@ check(rawget(rowByKey("+15"), "leader")._text == "|cffa335ee2150|r A", "leader c
 check(rawget(rowByKey("+12"), "leader")._text == "|cff808080?|r", "unknown leader: no score")
 tip = hover("+15")
 check(tip:find("Leader's score: |cffa335ee2150|r (rank #12)", 1, true), "tooltip shows the leader's score and rank:\n" .. tip)
+LegionKeyHistory.scoreHooks = { LFGListUtil_SetSearchEntryTooltip = function() end }
+LegionKeyHistory.settings = { hoverSearch = true }
+tip = hover("+15")
+check(not tip:find("Leader's score", 1, true) and tip:find("Your best Court of Stars key", 1, true)
+    and rawget(rowByKey("+15"), "leader")._text == "|cffa335ee2150|r A",
+    "Legion Key History adds the leader's score to the tooltip itself: not twice")
+LegionKeyHistory.settings.hoverSearch = false
+check(hover("+15"):find("Leader's score", 1, true), "with its hover setting off, the radar adds it")
+LegionKeyHistory.scoreHooks, LegionKeyHistory.settings = nil, nil
 LegionKeyHistory.PlayerScore = function() error("boom") end
 tick()
 check(rawget(rowByKey("+15"), "leader")._text == "A", "an LKH error leaves the plain name")
@@ -326,17 +466,37 @@ click(wb)
 check(db.week == "fort" and wb._text == "Fortified week (set)", "set to Fortified")
 check(gainOf("+15") == "+81.3", "no Fortified CoS: the whole half: " .. gainOf("+15"))
 tip = hover("+12")
-check(gainOf("+12") == "(+1.3)" and tip:find("only if timed in 7:00 (timer 35:00)", 1, true), "Fortified EoA +13 (150.0):\n" .. tip)
+check(gainOf("+12") == "" and not rawget(rowByKey("+12"), "tint")._shown
+    and tip:find("only if timed in 7:00 (timer 35:00)", 1, true) and tip:find("Faster than a +2 chest: not highlighted.", 1, true),
+    "Fortified EoA +12 against a +13 (150.0): only a run faster than a +2 chest, not highlighted:\n" .. tip)
+db.upgradesOnly = true; ns.Redraw()
+check(not rowByKey("+12") and rowByKey("+15"), "Upgrades only leaves it out")
+db.upgradesOnly = false; ns.Redraw()
 click(wb)
 check(db.week == "tyr" and wb._text == "Tyrannical week (set)", "set to Tyrannical")
 click(wb)
 check(db.week == "auto" and wb._text == "Tyrannical week", "back to automatic")
 
--- The game's own affixes come first.
+-- A week set by hand lapses after 7 days, or once Legion Key History's file has a newer week.
+click(wb)
+check(db.week == "fort" and math.abs(db.weekSetAt - time()) <= 1, "setting the week remembers when")
+db.weekSetAt = time() - 8 * 86400; tick()
+check(db.week == "auto" and wb._text == "Tyrannical week", "a week set more than 7 days ago lapses")
+click(wb)
+local spans = LegionKeyHistoryLeaderboard.weekSpans
+spans[3] = (time() + 10) .. ":F"
+tick()
+check(db.week == "auto" and wb._text == "Fortified week", "so does one older than the file's newest week")
+spans[3] = nil; tick()
+
+-- The game's own affixes come first: the button can't change the week then.
+db.week, db.weekSetAt = "tyr", time()
 C_ChallengeMode = { GetCurrentAffixes = function() return { 4, 10 } end }
 tick()
-check(wb._text == "Fortified week", "this week's affixes say Fortified")
+check(wb._text == "Fortified week" and db.week == "auto" and wb._disabled, "this week's affixes say Fortified; the button is off")
 C_ChallengeMode = nil
+tick()
+check(not wb._disabled and wb._text == "Tyrannical week", "without them, the button is back")
 
 -- Unknown week: no rating, and the tooltip says how to set it.
 LegionKeyHistoryLeaderboard.weekSpans = {}
@@ -347,10 +507,10 @@ check(tip:find("affix isn't known", 1, true), "tooltip says the week is unknown"
 
 -- A file without week types: the best key per dungeon counts in full.
 LegionKeyHistoryLeaderboard.scoreWeeks = nil
-me.best = { cos = { 170.0, 16, 1500, 0 } }
+me.best = { cos = { 164.0, 15, 1500, 0 } }
 tick()
 check(not wb._shown, "no week button without week types")
-check(gainOf("+15") == "(+5.0)", "+15 CoS against a 170.0 best: up to 5.0: " .. gainOf("+15"))
+check(gainOf("+15") == "(+11.0)", "+15 CoS against a 164.0 best: up to 11.0: " .. gainOf("+15"))
 
 -- An error inside Legion Key History doesn't break the list.
 LegionKeyHistory.PersonalScore = function() error("boom") end
@@ -416,20 +576,35 @@ local applies = #calls.apply
 click(rowByKey("+12"), "RightButton")
 local menuFrame = MythicPlusRadarMenu
 check(menuFrame and menuFrame._shown and #calls.apply == applies, "right-click opens the menu, no sign-up")
-check(rawget(menuFrame.whisper, "text")._text == "Whisper Fresh" and rawget(menuFrame.hide, "text")._text == "Hide Fresh's groups",
-    "menu items name the leader")
-click(menuFrame.whisper)
+check(menuItem("^Whisper Fresh$") and menuItem("^Hide Fresh's groups$") and menuItem("^Close$"), "menu items name the leader")
+click(menuItem("^Whisper Fresh$"))
 check(calls.chatOpened[#calls.chatOpened] == "/w Fresh " and not menuFrame._shown, "whisper opens the chat box; the menu closes")
+local hiddenButton = button("^Hidden leaders")
+check(hiddenButton and hiddenButton._text == "Hidden leaders (0)" and hiddenButton._disabled, "Hidden leaders button, off with nobody hidden")
 click(rowByKey("+12"), "RightButton")
-click(menuFrame.hide)
-check(db.hiddenLeaders.fresh and not rowByKey("+12") and rowByKey("+11"), "hiding a leader removes their groups")
-check(textOf("1 leaders hidden") ~= nil, "the count line says leaders are hidden")
+click(menuItem("^Hide Fresh's groups$"))
+check(db.hiddenLeaders.fresh == "Fresh" and not rowByKey("+12") and rowByKey("+11"), "hiding a leader removes their groups")
+check(hiddenButton._text == "Hidden leaders (1)" and not hiddenButton._disabled and chat[#chat]:find("Hidden leaders button", 1, true),
+    "the Hidden leaders button counts them; the chat line points to it")
 click(button("^Clear$"))
-check(next(db.hiddenLeaders) == nil and rowByKey("+12"), "Clear shows them again")
+check(db.hiddenLeaders.fresh and not rowByKey("+12"), "Clear doesn't show them again")
+click(hiddenButton)
+check(menuFrame._shown and menuItem("^Show Fresh's groups$") and menuItem("^Show all$") and menuItem("^Close$")
+    and not menuItem("^Whisper"), "the Hidden leaders menu lists them")
+click(menuItem("^Show Fresh's groups$"))
+check(next(db.hiddenLeaders) == nil and rowByKey("+12") and hiddenButton._text == "Hidden leaders (0)" and hiddenButton._disabled,
+    "showing a leader's groups again")
+db.hiddenLeaders.old = true -- saved by 1.0.0
+db.hiddenLeaders.fresh = "Fresh"
+ns.Redraw()
+click(hiddenButton)
+check(menuItem("^Show old's groups$") and menuItem("^Show Fresh's groups$"), "leaders hidden by 1.0.0 are listed too")
+click(menuItem("^Show all$"))
+check(next(db.hiddenLeaders) == nil and rowByKey("+11") and rowByKey("+12"), "Show all shows everyone again")
 click(rowByKey("+14"), "RightButton")
-check(menuFrame.whisper._disabled and menuFrame.hide._disabled, "no leader name yet: whisper and hide are off")
-click(menuFrame.cancel)
-check(not menuFrame._shown, "Cancel closes the menu")
+check(menuItem("^Whisper %?$")._disabled and menuItem("^Hide %?'s groups$")._disabled, "no leader name yet: whisper and hide are off")
+click(menuItem("^Close$"))
+check(not menuFrame._shown, "Close closes the menu")
 click(rowByKey("+12"), "RightButton")
 mouseOver[menuFrame] = true
 runTimers()
@@ -500,8 +675,199 @@ n = #calls.search
 now = now + 60; press(window._scripts.OnMouseDown, window); tick()
 check(#calls.search == n and db.auto == false and textOf("Auto%-refresh off") ~= nil, "auto-refresh off")
 
+-- Find a Group on the Group Finder's Dungeons: the Group Finder closes and the radar opens in its
+-- place. Blizzard's search in that click counts as ours: no second search.
+auto._checked = true; click(auto)
+local finderBox = checkBoxNamed("Replace Group Finder")
+check(finderBox and finderBox._checked and db.replaceFinder == true, "Replace Group Finder box, ticked by default")
+local categories = LFGListFrame.CategorySelection
+local function findGroup(category, searchText, questID)
+    categories.selectedCategory = category
+    PVEFrame._shown = true
+    press(LFGListCategorySelection_StartFindGroup, categories, searchText, questID)
+end
+press(SlashCmdList.MYTHICPLUSRADAR, "")
+check(not window._shown, "window closed before Find a Group")
+now = now + 60
+n = #calls.search
+local blockedBefore = calls.blocked
+findGroup(2)
+check(window._shown and not PVEFrame._shown, "Find a Group on Dungeons closes the Group Finder and opens the radar")
+check(#calls.search == n + 1 and calls.blocked == blockedBefore, "only Blizzard's search runs, nothing is blocked")
+check(textOf("^Searching%.%.%.") ~= nil, "the radar waits for that search: " .. tostring(textOf("Search")))
+check(db.finderNotice and chat[#chat]:find("opens in place of the Group Finder's Dungeons list", 1, true),
+    "the first time, a chat line says why the radar opened")
+local chatLines = #chat
+setResults({ { id = 51, activity = 462, title = "+16 nl", age = 4, counts = counts(1, 1, 2), leader = "Neo" } })
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+check(rowByKey("+16") ~= nil, "Blizzard's results fill the list")
+check(ageColor("+16")[1] == 0.3, "they count as the radar's search: the new group is marked")
+n = #calls.search
+now = now + 5; press(window._scripts.OnMouseDown, window)
+check(#calls.search == n, "no automatic search right after it")
+now = now + 6; press(window._scripts.OnMouseDown, window)
+check(#calls.search == n + 1, "the next automatic search comes 10 s after Blizzard's")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+
+-- With the radar already open: it stays open, is rebuilt from the cleared results, no second search.
+now = now + 60
+n = #calls.search
+findGroup(2)
+check(window._shown and not PVEFrame._shown and #calls.search == n + 1 and not rowByKey("+16"),
+    "radar already open: Group Finder closed, list rebuilt, no second search")
+check(#chat == chatLines, "the chat line comes only once")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+
+-- Everything else keeps the Group Finder.
+press(SlashCmdList.MYTHICPLUSRADAR, "")
+local function keepsFinder(msg)
+    check(not window._shown and PVEFrame._shown, msg)
+    fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+    PVEFrame._shown = false
+end
+findGroup(3); keepsFinder("another category keeps the Group Finder")
+findGroup(2, "court"); keepsFinder("a search with words keeps the Group Finder")
+findGroup(2, nil, 12345); keepsFinder("a quest's group search keeps the Group Finder")
+level = 100; findGroup(2); keepsFinder("under level 110, the Group Finder stays"); level = 110
+LFGListFrame.baseFilters = 8; findGroup(2); keepsFinder("the PvP tab's Group Finder stays")
+LFGListFrame.baseFilters = LE_LFG_LIST_FILTER_PVE
+finderBox._checked = false; click(finderBox)
+check(db.replaceFinder == false, "unticking the box turns it off")
+findGroup(2); keepsFinder("unticked: Find a Group shows the Group Finder's own list")
+finderBox._checked = true; click(finderBox)
+findGroup(2)
+check(window._shown and not PVEFrame._shown, "ticked again: the radar takes over again")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+
+-- Opening the Group Finder on its Dungeons list (its key or micro button, which toggle it) opens
+-- the radar instead, and searches if one is due: it is a key press or a click.
+press(SlashCmdList.MYTHICPLUSRADAR, "")
+check(not window._shown and GroupFinderFrame.selection == LFGListPVEStub and LFGListFrame.activePanel == LFGListFrame.SearchPanel,
+    "Group Finder left on Premade Groups, Dungeons list")
+now = now + 60
+n = #calls.search
+blockedBefore = calls.blocked
+press(PVEFrame_ToggleFrame)
+check(window._shown and not PVEFrame._shown, "the Group Finder key opens the radar instead")
+check(#calls.search == n + 1 and calls.blocked == blockedBefore, "and the due search runs in that key press")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+now = now + 1
+press(PVEFrame_ToggleFrame)
+check(not window._shown and not PVEFrame._shown, "with the radar open, the Group Finder key closes it")
+
+-- Clicking Premade Groups in an open Group Finder: the radar replaces it too.
+GroupFinderFrame.selection = LFDParentFrame
+press(PVEFrame_ToggleFrame)
+check(PVEFrame._shown and not window._shown, "other pages (Dungeon Finder) open as usual")
+now = now + 1
+press(GroupFinderFrame_ShowGroupFrame, LFGListPVEStub)
+check(window._shown and not PVEFrame._shown, "Premade Groups on the Dungeons list opens the radar")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+
+-- The Group Finder button opens Blizzard's window, left alone until it closes.
+n = #calls.search
+click(button("^Group Finder$"))
+check(PVEFrame._shown and not window._shown and #calls.search == n, "the Group Finder button opens the Group Finder, the radar closes")
+now = now + 1
+press(GroupFinderFrame_ShowGroupFrame, LFGListPVEStub)
+check(PVEFrame._shown and not window._shown, "it stays while it is open")
+press(PVEFrame_ToggleFrame)
+check(not PVEFrame._shown, "closed with its key")
+now = now + 1
+press(PVEFrame_ToggleFrame)
+check(window._shown and not PVEFrame._shown, "once closed, its key opens the radar again")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+press(SlashCmdList.MYTHICPLUSRADAR, "")
+
+-- Not replaced: another Premade Groups page, the setting off, a character under level 110.
+local function keyKeepsFinder(msg)
+    now = now + 1
+    press(PVEFrame_ToggleFrame)
+    check(PVEFrame._shown and not window._shown, msg)
+    press(PVEFrame_ToggleFrame)
+end
+LFGListFrame.activePanel = LFGListFrame.CategorySelection
+keyKeepsFinder("the category list keeps the Group Finder")
+LFGListFrame.activePanel = LFGListFrame.SearchPanel
+finderBox._checked = false; click(finderBox)
+keyKeepsFinder("unticked: the Group Finder key opens the Group Finder")
+finderBox._checked = true; click(finderBox)
+level = 100; keyKeepsFinder("under level 110: the Group Finder"); level = 110
+
+-- The Group Finder's own Dungeons list has a Mythic+ Radar button that opens the radar in its place.
+finderBox._checked = false; click(finderBox)
+findGroup(2)
+local radarButton = button("^Mythic%+ Radar$")
+check(PVEFrame._shown and not window._shown and radarButton ~= nil and radarButton._shown
+    and radarButton._parent == LFGListFrame.SearchPanel, "unticked: the Dungeons list has a Mythic+ Radar button")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+now = now + 60
+n = #calls.search
+blockedBefore = calls.blocked
+click(radarButton)
+check(window._shown and not PVEFrame._shown, "it closes the Group Finder and opens the radar")
+check(#calls.search == n + 1 and calls.blocked == blockedBefore, "which searches in that click, if a search is due")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+press(SlashCmdList.MYTHICPLUSRADAR, "")
+findGroup(3)
+check(PVEFrame._shown and not radarButton._shown, "no button on other categories")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+level = 100; findGroup(2)
+check(not radarButton._shown, "nor under level 110")
+level = 110
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+HideUIPanel(PVEFrame)
+finderBox._checked = true; click(finderBox)
+-- Ticked, the list only shows through the Group Finder button: the Mythic+ Radar button leads back.
+press(PVEFrame_ToggleFrame)
+check(window._shown and not PVEFrame._shown, "ticked: the Group Finder key opens the radar")
+click(button("^Group Finder$"))
+LFGListFrame.SearchPanel:Hide(); LFGListFrame.SearchPanel:Show()
+check(PVEFrame._shown and radarButton._shown, "after the Group Finder button, the list has the Mythic+ Radar button")
+click(radarButton)
+check(window._shown and not PVEFrame._shown, "and it leads back to the radar")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+
+-- The minimap button: a click opens or closes the window (and may search, under its own
+-- trigger); drag it around the minimap's edge.
+check(window._shown, "window open before the minimap button")
+click(minimapButton)
+check(not window._shown, "a click on the minimap button closes the window")
+now = now + 60
+n = #calls.search
+blockedBefore = calls.blocked
+click(minimapButton)
+check(window._shown and #calls.search == n + 1 and calls.blocked == blockedBefore, "a click opens it, and the due search runs")
+fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+tipLines = {}
+minimapButton._scripts.OnEnter(minimapButton)
+check(table.concat(tipLines, "\n"):find("Click: open or close. Drag: move.", 1, true), "its tooltip")
+minimapButton._scripts.OnDragStart(minimapButton)
+check(minimapButton._scripts.OnUpdate ~= nil, "dragging it follows the cursor")
+local cursor = GetCursorPosition
+GetCursorPosition = function() return 500, 500 end -- straight above the minimap's centre (500, 400)
+minimapButton._scripts.OnUpdate(minimapButton, 0.01)
+check(math.abs(db.minimapAngle - 90) < 1e-6 and math.abs(minimapButton._point[4]) < 1e-6 and math.abs(minimapButton._point[5] - 80) < 1e-6,
+    "dragged to the top of the minimap: " .. db.minimapAngle)
+GetCursorPosition = cursor
+minimapButton._scripts.OnDragStop(minimapButton)
+check(minimapButton._scripts.OnUpdate == nil, "no OnUpdate once dropped")
+db.minimapAngle = 45
+GetMinimapShape = function() return "SQUARE" end
+ns.UpdateMinimapButton()
+check(minimapButton._point[4] > 70 and minimapButton._point[4] <= 80, "a square minimap: towards its corner: " .. minimapButton._point[4])
+GetMinimapShape = nil
+ns.UpdateMinimapButton()
+check(math.abs(minimapButton._point[4] - 80 * math.cos(math.rad(45))) < 1e-6, "a round one: on the circle")
+local minimapBox = checkBoxNamed("Minimap button")
+check(minimapBox and minimapBox._checked and db.minimapButton == true, "Minimap button box, ticked by default")
+minimapBox._checked = false; click(minimapBox)
+check(db.minimapButton == false and not minimapButton._shown, "unticked: the button hides")
+minimapBox._checked = true; click(minimapBox)
+check(db.minimapButton == true and minimapButton._shown, "ticked: it shows again")
+
 local expected = { MythicPlusRadarDB = true, MythicPlusRadarFrame = true, MythicPlusRadarScroll = true,
-    MythicPlusRadarScrollScrollBar = true, MythicPlusRadarMenu = true, SLASH_MYTHICPLUSRADAR1 = true,
+    MythicPlusRadarScrollScrollBar = true, MythicPlusRadarMenu = true, MythicPlusRadarMinimapButton = true, SLASH_MYTHICPLUSRADAR1 = true,
     SLASH_MYTHICPLUSRADAR2 = true, BINDING_HEADER_MYTHICPLUSRADAR = true, BINDING_NAME_MYTHICPLUSRADAR_TOGGLE = true,
     BINDING_NAME_MYTHICPLUSRADAR_REFRESH = true }
 local harnessSet = { LegionKeyHistory = true, LegionKeyHistoryLeaderboard = true, C_ChallengeMode = true, time = true }

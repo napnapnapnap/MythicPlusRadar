@@ -1,3 +1,10 @@
+/*
+!/.gitignore
+!/.github/
+!/CHANGELOG.md
+!/MythicPlusRadar/
+!/README.md
+!/screenshots/
+!/tests/
+
 __pycache__/
-.venv/
-*.zip

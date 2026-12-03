@@ -17,22 +17,23 @@
 local ADDON, ns = ...
 local L = ns.L
 
--- Mythic Keystone GroupFinderActivity IDs. Any other activity whose name ends in the same
+-- Mythic Keystone GroupFinderActivity IDs, with the English short names players type: the word
+-- filters find them, like the dungeon's own name. Any other activity whose name ends in the same
 -- "(Mythic Keystone)" as Eye of Azshara's counts too (see isKeystone).
 local KEYSTONE_ACTIVITIES = {
-    [459] = true, -- Eye of Azshara
-    [460] = true, -- Darkheart Thicket
-    [461] = true, -- Halls of Valor
-    [462] = true, -- Neltharion's Lair
-    [463] = true, -- Black Rook Hold
-    [464] = true, -- Vault of the Wardens
-    [465] = true, -- Maw of Souls
-    [466] = true, -- Court of Stars
-    [467] = true, -- The Arcway
-    [471] = true, -- Lower Karazhan
-    [473] = true, -- Upper Karazhan
-    [476] = true, -- Cathedral of Eternal Night
-    [486] = true, -- Seat of the Triumvirate
+    [459] = "eoa",              -- Eye of Azshara
+    [460] = "dht",              -- Darkheart Thicket
+    [461] = "hov",              -- Halls of Valor
+    [462] = "nl",               -- Neltharion's Lair
+    [463] = "brh",              -- Black Rook Hold
+    [464] = "votw vault",       -- Vault of the Wardens
+    [465] = "mos maw",          -- Maw of Souls
+    [466] = "cos",              -- Court of Stars
+    [467] = "arc arcway",       -- The Arcway
+    [471] = "kara lkara lower", -- Lower Karazhan
+    [473] = "kara ukara upper", -- Upper Karazhan
+    [476] = "cath coen",        -- Cathedral of Eternal Night
+    [486] = "seat sott",        -- Seat of the Triumvirate
 }
 
 -- Tag shown in front of a group's title for each application status.
@@ -51,9 +52,18 @@ ns.APP_TAGS = {
     cancelled = tag("999999", L["cancelled"]),
     failed = tag("ff4040", L["failed"]),
 }
+ns.DELISTED_TAG = tag("999999", L["delisted"]) -- gone since the last refresh
+ns.FRIEND_TAG = tag("82c5ff", L["friend"])     -- friends or guild mates in the group
+ns.IGNORED_TAG = tag("ff4040", L["ignored"])   -- the leader is on the player's ignore list
 
-ns.groups = {} -- keystone groups of the current results, and the groups we applied to
-ns.byId = {}   -- [resultID] = group
+-- The leader `name` is on the player's ignore list.
+function ns.IsIgnored(name)
+    return name ~= nil and type(IsIgnored) == "function" and IsIgnored(name) and true or false
+end
+
+ns.groups = {}   -- keystone groups of the current results, and the groups we applied to
+ns.byId = {}     -- [resultID] = group
+ns.rebuilds = 0  -- how many times ns.groups was read again
 
 -- Search state, shown in the window's status line.
 local state = {
@@ -96,17 +106,32 @@ local function dungeonName(fullName, activityID)
     return short ~= "" and short or fullName
 end
 
--- The key level players write in the title: the number after a "+", otherwise the first number
--- under 100 (so item levels like 940 are skipped), ignoring "LF2M"-style counts.
-local function keyLevel(title)
-    local plus = tonumber(title:match("%+%s*(%d+)"))
-    if plus and plus > 0 and plus < 100 then
-        return plus
+-- Words that make a one-digit number before them a count, not a key level: "2 dps", "1 heal",
+-- "2 chest" (but "15 chest" is a key level).
+local COUNT_WORDS = { "dps", "dd", "heal", "tank", "chest", "coffre", "soin", "member", "more", "people", "spot",
+    "place" }
+
+-- The key level players write: the number after a "+" (2 to 99). Otherwise, unless `plusOnly`,
+-- the first number from 2 to 99 (item levels like 940 are skipped) that isn't a count: "LF2M",
+-- "2/5", "x2", "2x", "2 dps", "1 heal", "2 chest".
+local function keyLevel(text, plusOnly)
+    for number in text:gmatch("%+%s*(%d+)") do
+        local plus = tonumber(number)
+        if plus and plus >= 2 and plus < 100 then
+            return plus
+        end
     end
-    local text = title:lower():gsub("%f[%w]lf%s*%d+%s*m%f[%W]", " ")
+    if plusOnly then
+        return nil
+    end
+    text = text:lower():gsub("%f[%w]lf%s*%d+%s*m%f[%W]", " ")
+    text = text:gsub("%d+%s*/%s*%d+", " "):gsub("%f[%w]x%s*%d%f[%D]", " "):gsub("%f[%d]%d%s*x%f[%W]", " ")
+    for _, word in ipairs(COUNT_WORDS) do
+        text = text:gsub("%f[%d]%d%s*" .. word, " ")
+    end
     for number in text:gmatch("%d+") do
         local n = tonumber(number)
-        if n and n > 0 and n < 100 then
+        if n and n >= 2 and n < 100 then
             return n
         end
     end
@@ -141,10 +166,12 @@ local function readGroup(id, anyActivity)
     name, comment = name or "", comment or ""
     local _, appStatus, pendingStatus = C_LFGList.GetApplicationInfo(id)
     local status = pendingStatus or appStatus
+    local dungeon = keystone and dungeonName(fullName, activityID) or fullName or ("#" .. activityID)
+    local shortNames = KEYSTONE_ACTIVITIES[activityID] or ""
     return {
         id = id,
         activityID = activityID,
-        dungeon = keystone and dungeonName(fullName, activityID) or fullName or ("#" .. activityID),
+        dungeon = dungeon,
         title = name,
         comment = comment,
         ilvl = iLvl or 0,
@@ -156,8 +183,10 @@ local function readGroup(id, anyActivity)
         counts = C_LFGList.GetSearchResultMemberCounts(id) or {},
         members = readMembers(id, numMembers),
         maxPlayers = maxPlayers or 5,
-        key = keyLevel(name),
-        text = (name .. " " .. comment):lower(),
+        -- From the title; when it has none, a "+15" in the comment.
+        key = keyLevel(name) or keyLevel(comment, true),
+        -- What the word filters search: the title, the comment, the dungeon and its short names.
+        text = (name .. " " .. comment .. " " .. dungeon .. " " .. shortNames):lower(),
         app = ns.APP_TAGS[status] and status or nil, -- our application to it, if any
     }
 end
@@ -169,6 +198,7 @@ function ns.Rebuild()
     local old, groups, byId = ns.byId, ns.groups, {}
     wipe(groups)
     ns.byId = byId
+    ns.rebuilds = ns.rebuilds + 1
     local _, ids = C_LFGList.GetSearchResults()
     local base = state.receivedAt or GetTime()
     for _, id in ipairs(ids or {}) do
@@ -218,6 +248,7 @@ end
 
 local blockedTriggers = {} -- triggers the game blocked a search from, this session
 local inSearch, searchWasBlocked
+local inCancel, cancelWasBlocked
 
 -- Why an automatic search has to wait, if it does.
 function ns.PausedReason()
@@ -231,14 +262,21 @@ function ns.PausedReason()
     end
 end
 
+-- Waits for the answer to a search that has just started. Called by ns.Search, and when the Group
+-- Finder's Find a Group has just run our very search for us: its results then count as ours (new
+-- groups are marked) and no second search runs.
+function ns.AdoptSearch()
+    state.searching, state.startedAt = true, GetTime()
+    state.nextAt = state.startedAt + ns.INTERVAL
+    state.failure = nil
+end
+
 -- Searches the Dungeons category with the call the Group Finder makes for an empty search box
 -- (LFGListSearchPanel_DoSearch), so both see the same groups. Only call it from a click, scroll
 -- or key press handler. `trigger`: "open", "button" (Refresh), "key" (/mp refresh or its key
 -- binding), "window" or "wheel".
 function ns.Search(trigger)
-    state.searching, state.startedAt = true, GetTime()
-    state.nextAt = state.startedAt + ns.INTERVAL
-    state.failure = nil
+    ns.AdoptSearch()
     -- A blocked call fires ADDON_ACTION_BLOCKED while it runs; onBlocked sets the flag.
     inSearch, searchWasBlocked = true, false
     C_LFGList.Search(ns.CATEGORY_DUNGEONS, {}, 0, LE_LFG_LIST_FILTER_PVE or 0, C_LFGList.GetLanguageSearchFilter())
@@ -274,6 +312,17 @@ function ns.TrySearch(trigger)
     ns.QueueRedraw()
 end
 
+-- Withdraws our application to group `id`, as the Group Finder's Cancel button does. Only call
+-- it from a click.
+function ns.CancelApplication(id)
+    inCancel, cancelWasBlocked = true, false
+    C_LFGList.CancelApplication(id)
+    inCancel = false
+    if cancelWasBlocked then
+        ns.say(L["the game blocked cancelling the application. Cancel it in the Group Finder."])
+    end
+end
+
 -- Gives up on a search still unanswered after SEARCH_TIMEOUT.
 function ns.CheckTimeout()
     if state.searching and GetTime() - state.startedAt > ns.SEARCH_TIMEOUT then
@@ -304,6 +353,8 @@ ns.On("LFG_LIST_SEARCH_RESULTS_RECEIVED", function()
     end
 end)
 
+-- A group changed (late leader name, members, delisting): its row changes in place. Rows only
+-- move or go at the next refresh, so the one under the mouse stays put.
 ns.On("LFG_LIST_SEARCH_RESULT_UPDATED", function(id)
     if ns.IsOpen() and ns.byId[id] then
         ns.UpdateGroup(id)
@@ -315,7 +366,7 @@ end)
 ns.On("LFG_LIST_APPLICATION_STATUS_UPDATED", function()
     if ns.IsOpen() then
         ns.Rebuild()
-        ns.QueueRedraw()
+        ns.QueueRedraw(true)
     end
 end)
 
@@ -333,6 +384,8 @@ local function onBlocked(addon, func)
     end
     if inSearch then
         searchWasBlocked = true -- C_LFGList.Search itself; ns.Search handles it
+    elseif inCancel then
+        cancelWasBlocked = true -- ns.CancelApplication says so
     else
         -- Most likely the sign-up: Blizzard's dialog opened from an addon.
         ns.say(string.format(L["the game blocked %s. If you were signing up, use the Group Finder for that group."], tostring(func)))
