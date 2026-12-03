@@ -110,16 +110,9 @@ translations.frFR = {
     ["your group is listed, so it can't sign up for another one."] = "votre groupe est inscrit, il ne peut pas postuler ailleurs.",
     ["only your group leader can sign up."] = "seul votre chef de groupe peut postuler.",
     ["you've already applied to that group."] = "vous avez déjà postulé à ce groupe.",
-    ["%s's groups are hidden. The Hidden leaders button shows them again."] = "Les groupes de %s sont masqués. Le bouton Chefs masqués les réaffiche.",
     ["Whisper %s"] = "Chuchoter à %s",
-    ["Hide %s's groups"] = "Masquer les groupes de %s",
     ["Cancel my application"] = "Annuler ma candidature",
     ["Close"] = "Fermer",
-    ["Hidden leaders"] = "Chefs masqués",
-    ["Hidden leaders (%d)"] = "Chefs masqués (%d)",
-    ["Show the hidden leaders' groups again."] = "Réaffiche les groupes des chefs masqués.",
-    ["Show %s's groups"] = "Réafficher les groupes de %s",
-    ["Show all"] = "Tout réafficher",
 
     -- Filters.
     ["Exclude words:"] = "Exclure :",

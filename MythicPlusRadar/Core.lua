@@ -32,7 +32,6 @@ local DEFAULTS = {
     upgradesOnly = false, -- only groups that can raise the Legion Key History score
     week = "auto",        -- "auto", "fort" or "tyr": the week type for that score
     weekSetAt = 0,        -- time() when the player set the week; it lapses a week later
-    hiddenLeaders = {},   -- [lower-case leader name] = leader name, hidden with the right-click menu
     replaceFinder = true, -- the Group Finder's Dungeons list opens this window instead
     finderNotice = false, -- the chat line explaining that has been shown
     minimapButton = true, -- the minimap button that opens this window
@@ -40,8 +39,11 @@ local DEFAULTS = {
 }
 
 -- Settings saved by older versions and test builds that this version no longer uses. The roles
--- were one setting for all characters before 1.1.0.
-local OBSOLETE = { "allLanguages", "debug", "diag", "diagVersion", "blockedTriggers", "alert", "tank", "healer", "dps" }
+-- were one setting for all characters before 1.1.0, which also dropped hiding leaders.
+local OBSOLETE = {
+    "allLanguages", "debug", "diag", "diagVersion", "blockedTriggers", "alert", "tank", "healer", "dps",
+    "hiddenLeaders",
+}
 
 function ns.say(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffMythic+ Radar|r: " .. msg)

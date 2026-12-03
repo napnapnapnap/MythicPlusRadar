@@ -2,7 +2,7 @@
 ## Title: Mythic+ Radar
 ## Notes: Every Mythic+ group from the Group Finder in one window (/mp), with filters, group composition and Legion Key History upgrades.
 ## Notes-frFR: Tous les groupes Mythique+ de la Recherche de groupe dans une fenêtre (/mp), avec filtres, composition des groupes et gains Legion Key History.
-## Version: 1.0.0
+## Version: 1.1.0
 ## X-Website: https://github.com/napnapnapnap/MythicPlusRadar
 ## OptionalDeps: LegionKeyHistory
 ## SavedVariables: MythicPlusRadarDB

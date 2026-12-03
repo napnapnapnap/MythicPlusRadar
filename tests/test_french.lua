@@ -55,12 +55,14 @@ check(tip:find("Legion Key History, semaine Tyrannique :", 1, true) and tip:find
 check(tip:find("Clic : postuler. Clic droit : options.", 1, true), "click hint in French")
 
 click(rowByKey("+15"), "RightButton")
-check(menuItem("^Chuchoter à Alice$") and menuItem("^Masquer les groupes de Alice$") and menuItem("^Fermer$"), "menu in French")
-click(menuItem("^Masquer les groupes de Alice$"))
-check(chat[#chat]:find("Les groupes de Alice sont masqués. Le bouton Chefs masqués les réaffiche.", 1, true)
-    and button("^Chefs masqués %(1%)$"), "hidden leader message and button in French")
-click(button("^Chefs masqués"))
-check(menuItem("^Réafficher les groupes de Alice$") and menuItem("^Tout réafficher$"), "hidden leaders menu in French")
+check(menuItem("^Chuchoter à Alice$") and menuItem("^Fermer$"), "menu in French")
+click(menuItem("^Fermer$"))
+local boxes = {}
+for _, f in ipairs(frames) do
+    local t = rawget(f, "text")
+    if f._kind == "CheckButton" and t then boxes[t._text] = true end
+end
+check(boxes["Remplacer la RdG"] and boxes["Bouton minicarte"], "footer boxes in French")
 
 level = 100; tick()
 check(textOf("ne s'affichent qu'aux personnages de niveau 110") ~= nil, "level note in French")

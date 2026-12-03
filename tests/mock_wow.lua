@@ -85,6 +85,8 @@ function methods.Enable(self) self._disabled = false end
 function methods.Disable(self) self._disabled = true end
 function methods.SetAlpha(self, a) self._alpha = a end
 function methods.SetTexture(self, t) self._texture = t end
+function methods.SetAtlas(self, a) self._atlas = a end
+function methods.SetColorTexture(self, r, g, b, a) self._color = { r, g, b, a } end
 
 function CreateFrame(kind, name, parent, template)
     local f = mock(kind)

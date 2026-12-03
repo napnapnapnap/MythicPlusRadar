@@ -59,9 +59,6 @@ local function passes(g, db, f)
     if g.delisted then
         return false
     end
-    if g.leader and db.hiddenLeaders[g.leader:lower()] then
-        return false -- hidden with the right-click menu
-    end
     if #f.exclude > 0 and anyWord(g.text, f.exclude) then
         return false
     end

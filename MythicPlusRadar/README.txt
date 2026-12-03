@@ -1,4 +1,4 @@
-MYTHIC+ RADAR  -  version 1.0.0
+MYTHIC+ RADAR  -  version 1.1.0
 For World of Warcraft: Legion (7.3.5)
 ===============================================================================
 
@@ -31,8 +31,8 @@ it. Drag the window by its title bar to move it; it remembers where you left
 it.
 
 The minimap button (a keystone icon) opens and closes it too. Drag the button
-to move it around the minimap. Untick "Minimap button" in the radar to hide
-it.
+to move it around the minimap. Untick "Minimap button" at the bottom of the
+radar to hide it.
 
 You can also give it keys: Game Menu > Key Bindings > AddOns > Mythic+ Radar
 has one to open or close the window and one to refresh the list.
@@ -44,9 +44,9 @@ radar open, the Group Finder key closes it.
 
 The "Group Finder" button at the top left of the radar opens the Group Finder
 itself, for the Dungeon Finder, raids, PvP or to list your own group. Untick
-"Replace Group Finder" in the radar to keep the Group Finder's own list: it
-then has a "Mythic+ Radar" button, next to its title, that opens the radar in
-its place. This needs a level 110 character, like the Mythic+ groups.
+"Replace Group Finder" at the bottom of the radar to keep the Group Finder's
+own list: it then has a "Mythic+ Radar" button, next to its title, that opens
+the radar in its place. This needs a level 110 character, like the Mythic+ groups.
 
 Tip: the Group Finder key briefly opens the Group Finder (with its sound)
 before the radar takes its place. To open the radar directly, give that key
@@ -68,9 +68,10 @@ Each line is one group:
              [ignored]  the leader is on your ignore list (their name
                         is red too);
              [auto]     the group invites people right away.
-  Group      Who is already in: one icon per player (tank, healer, damage)
-             with a bar in that player's class colour under it.
-             Empty icons are free spots.
+  Group      Who is already in, in the same five spots for every group:
+             tank, healer, then three damage dealers. A player's icon has
+             a bar in their class colour under it; an empty spot is a free
+             one.
   iLvl       The item level the group asks for. In red: more than you have
              equipped.
   Leader     The group leader ("?" until the game knows the name). With
@@ -149,9 +150,8 @@ their status in front of the title: [applied], [invited], [declined], [full],
 You can't sign up while your own group is listed, or when you are in a group
 but not its leader.
 
-Right-click a group to whisper its leader, to hide all their groups, or to
-cancel your application to it. The "Hidden leaders" button shows how many
-leaders you hid; click it to show their groups again, one leader or all.
+Right-click a group to whisper its leader or to cancel your application to
+it.
 
 If a refresh puts another group under your mouse just as you click, the
 click is ignored (for half a second), so you don't sign up for a group you

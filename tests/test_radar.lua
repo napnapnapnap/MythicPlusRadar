@@ -1,12 +1,13 @@
 fire("ADDON_LOADED", "OtherAddon")
 MythicPlusRadarDB = { allLanguages = true, debug = true, diag = { x = 1 }, diagVersion = "1.3", blockedTriggers = { wheel = true },
-    alert = true, sort = "keyasc", tank = true, healer = false, dps = true }
+    alert = true, sort = "keyasc", tank = true, healer = false, dps = true, hiddenLeaders = { alice = true } }
 fire("ADDON_LOADED", "MythicPlusRadar")
 local old = MythicPlusRadarDB
 check(old.allLanguages == nil and old.debug == nil and old.diag == nil and old.diagVersion == nil and old.blockedTriggers == nil
     and old.alert == nil, "settings of the test builds are removed")
 check(old.tank == nil and old.healer == nil and old.dps == nil and type(old.roles) == "table",
     "1.0.0's roles for all characters are removed: they are saved for each character now")
+check(old.hiddenLeaders == nil, "1.0.0's hidden leaders are removed: hiding is gone")
 check(old.sort == "keyasc", "existing settings are kept")
 old.sort = "keydesc"
 check(MythicPlusRadarDB and MythicPlusRadarDB.sort == "keydesc" and MythicPlusRadarDB.auto == true, "defaults applied")
@@ -150,12 +151,9 @@ click(sort)
 check(db.sort == "keydesc", "sort cycles back")
 
 db.exclude, db.minKey, db.maxAge, roles.TANK = "x", 5, 3, true
-db.hiddenLeaders.alice = "Alice"
 click(button("^Clear$"))
-check(db.exclude == "" and db.minKey == 0 and db.maxAge == 0 and roles.TANK == false and db.hiddenLeaders.alice == "Alice"
-    and #shownRows() == 4, "Clear resets the filters, not the hidden leaders")
-db.hiddenLeaders.alice = nil; ns.Redraw()
-check(#shownRows() == 5, "all groups back")
+check(db.exclude == "" and db.minKey == 0 and db.maxAge == 0 and roles.TANK == false and #shownRows() == 5,
+    "Clear resets the filters: all groups back")
 
 -- Late leader name.
 results[2].leader = "Bob"
@@ -519,18 +517,39 @@ check(not upgradesBox._shown and #shownRows() == 5, "LKH error: its widgets hide
 LegionKeyHistory, LegionKeyHistoryLeaderboard = nil, nil
 tick()
 
--- Group composition: by role and class, in the tooltip and as bars under the role icons.
+-- Group composition: by role and class, in the tooltip, and as role icons in fixed spots (tank,
+-- healer, three damage dealers) with class bars under them.
 setResults({
     { id = 31, activity = 466, title = "+14 comp", age = 10, counts = counts(1, 0, 2), leader = "P",
         members = { { "DAMAGER", "MAGE", "Mage" }, { "TANK", "PALADIN", "Paladin" }, { "DAMAGER", "MAGE", "Mage" }, { nil, "ROGUE", "Rogue" } } },
+    { id = 32, activity = 466, title = "+13 no tank", age = 10, counts = counts(0, 1, 3), leader = "Q" },
+    { id = 33, activity = 466, title = "+12 two tanks", age = 10, counts = counts(2, 0, 1), leader = "R" },
+    { id = 34, activity = 466, title = "+11 four dps", age = 10, counts = counts(0, 0, 4), leader = "S" },
 })
 fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+local ATLAS = { T = "groupfinder-icon-role-large-tank", H = "groupfinder-icon-role-large-heal",
+    D = "groupfinder-icon-role-large-dps", ["-"] = "groupfinder-icon-emptyslot" }
+-- The spots left to right, as letters: Blizzard numbers its icons from right to left.
+local function spots(key)
+    local icons, out = rawget(rowByKey(key), "display").Enumerate.Icons, ""
+    for i = 5, 1, -1 do
+        for letter, atlas in pairs(ATLAS) do
+            if icons[i]._atlas == atlas then out = out .. letter end
+        end
+    end
+    return out
+end
+check(spots("+14") == "T-DD-", "tank, empty healer spot, two damage dealers, one open: " .. spots("+14"))
+check(spots("+13") == "-HDDD", "no tank: the first spot stays empty: " .. spots("+13"))
+check(spots("+12") == "TTD--", "a second tank takes the first empty spot: " .. spots("+12"))
+check(spots("+11") == "D-DDD", "a fourth damage dealer too: " .. spots("+11"))
 local compRow = rowByKey("+14")
 local bars, icons = rawget(compRow, "bars"), rawget(compRow, "display").Enumerate.Icons
-check(bars[1]._shown and bars[1]._point[2] == icons[5], "tank bar under the first (leftmost) role icon")
-check(bars[2]._shown and bars[2]._point[2] == icons[4] and bars[3]._shown and bars[3]._point[2] == icons[3],
-    "damage bars under the next icons")
-check(not bars[4]._shown and not bars[5]._shown, "no bars for open slots or members without a role")
+check(bars[1]._shown and bars[1]._point[2] == icons[5] and bars[1]._color[1] == RAID_CLASS_COLORS.PALADIN.r,
+    "the tank's bar under the first (leftmost) spot")
+check(bars[2]._shown and bars[2]._point[2] == icons[3] and bars[3]._shown and bars[3]._point[2] == icons[2],
+    "damage bars under the damage spots, the healer spot skipped")
+check(not bars[4]._shown and not bars[5]._shown, "no bars for open spots or members without a role")
 tip = plain(hover("+14"))
 check(tip:find("Tank: Paladin", 1, true) and tip:find("Healer: open", 1, true) and tip:find("Damage: Mage x2, 1 open", 1, true)
     and tip:find("Other: Rogue", 1, true), "composition in the tooltip: " .. tip)
@@ -571,38 +590,17 @@ setResults({
 })
 fire("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 
--- Right-click menu: whisper or hide the leader.
+-- Right-click menu: whisper the leader. Hiding leaders is gone (1.1.0).
 local applies = #calls.apply
 click(rowByKey("+12"), "RightButton")
 local menuFrame = MythicPlusRadarMenu
 check(menuFrame and menuFrame._shown and #calls.apply == applies, "right-click opens the menu, no sign-up")
-check(menuItem("^Whisper Fresh$") and menuItem("^Hide Fresh's groups$") and menuItem("^Close$"), "menu items name the leader")
+check(menuItem("^Whisper Fresh$") and menuItem("^Close$") and not menuItem("^Hide"), "menu: whisper the leader, no hiding")
 click(menuItem("^Whisper Fresh$"))
 check(calls.chatOpened[#calls.chatOpened] == "/w Fresh " and not menuFrame._shown, "whisper opens the chat box; the menu closes")
-local hiddenButton = button("^Hidden leaders")
-check(hiddenButton and hiddenButton._text == "Hidden leaders (0)" and hiddenButton._disabled, "Hidden leaders button, off with nobody hidden")
-click(rowByKey("+12"), "RightButton")
-click(menuItem("^Hide Fresh's groups$"))
-check(db.hiddenLeaders.fresh == "Fresh" and not rowByKey("+12") and rowByKey("+11"), "hiding a leader removes their groups")
-check(hiddenButton._text == "Hidden leaders (1)" and not hiddenButton._disabled and chat[#chat]:find("Hidden leaders button", 1, true),
-    "the Hidden leaders button counts them; the chat line points to it")
-click(button("^Clear$"))
-check(db.hiddenLeaders.fresh and not rowByKey("+12"), "Clear doesn't show them again")
-click(hiddenButton)
-check(menuFrame._shown and menuItem("^Show Fresh's groups$") and menuItem("^Show all$") and menuItem("^Close$")
-    and not menuItem("^Whisper"), "the Hidden leaders menu lists them")
-click(menuItem("^Show Fresh's groups$"))
-check(next(db.hiddenLeaders) == nil and rowByKey("+12") and hiddenButton._text == "Hidden leaders (0)" and hiddenButton._disabled,
-    "showing a leader's groups again")
-db.hiddenLeaders.old = true -- saved by 1.0.0
-db.hiddenLeaders.fresh = "Fresh"
-ns.Redraw()
-click(hiddenButton)
-check(menuItem("^Show old's groups$") and menuItem("^Show Fresh's groups$"), "leaders hidden by 1.0.0 are listed too")
-click(menuItem("^Show all$"))
-check(next(db.hiddenLeaders) == nil and rowByKey("+11") and rowByKey("+12"), "Show all shows everyone again")
+check(not button("^Hidden leaders") and db.hiddenLeaders == nil, "no Hidden leaders button or setting")
 click(rowByKey("+14"), "RightButton")
-check(menuItem("^Whisper %?$")._disabled and menuItem("^Hide %?'s groups$")._disabled, "no leader name yet: whisper and hide are off")
+check(menuItem("^Whisper %?$")._disabled, "no leader name yet: whisper is off")
 click(menuItem("^Close$"))
 check(not menuFrame._shown, "Close closes the menu")
 click(rowByKey("+12"), "RightButton")

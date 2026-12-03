@@ -1,7 +1,7 @@
 -- UI: the window. Its rows show the filtered groups (ns.visible). Hovering one shows Blizzard's
 -- group tooltip plus its composition and, with Legion Key History, the leader's score and what
 -- the key adds to the player's; clicking one opens Blizzard's sign-up dialog; right-clicking one
--- opens a small menu (whisper or hide the leader, cancel the application). The Group Finder's
+-- opens a small menu (whisper the leader, cancel the application). The Group Finder's
 -- Dungeons list (Find a Group, or the Group Finder opening on it) closes the Group Finder and
 -- opens the window in its place.
 --
@@ -14,7 +14,7 @@ local L = ns.L
 
 local NUM_ROWS = 14
 local ROW_HEIGHT = 24
-local WIDTH, HEIGHT = 880, 506
+local WIDTH, HEIGHT = 880, 530
 local LIST_TOP = -138 -- top of the first row, from the window's top
 local CLICK_GUARD = 0.5 -- seconds a row ignores left clicks after its group changed under the mouse
 
@@ -38,15 +38,24 @@ local SORT_LABELS = {
     gain = L["Sort: IO gain first"],
 }
 
--- Role order of the Group Finder's role icons.
 local ROLE_ORDER = { "TANK", "HEALER", "DAMAGER" }
 local ROLE_LABELS = { TANK = TANK or "Tank", HEALER = HEALER or "Healer", DAMAGER = DAMAGER or "Damage" }
+
+-- The group's spots, left to right: the tank's, the healer's, then three for damage dealers, so
+-- every group looks the same. The Group Finder's own atlases (LFG_LIST_GROUP_DATA_ATLASES).
+local SPOT_ROLES = { "TANK", "HEALER", "DAMAGER", "DAMAGER", "DAMAGER" }
+local ROLE_ATLASES = {
+    TANK = "groupfinder-icon-role-large-tank",
+    HEALER = "groupfinder-icon-role-large-heal",
+    DAMAGER = "groupfinder-icon-role-large-dps",
+}
+local EMPTY_ATLAS = "groupfinder-icon-emptyslot"
 
 -- Row tints: green when timing the key raises the Legion Key History score, yellow when only a
 -- fast enough run does. None when only a run faster than a +2 chest would ("hard").
 local UPGRADE_TINTS = { will = { 0.1, 0.9, 0.2, 0.16 }, can = { 1, 0.8, 0, 0.12 } }
 
-local frame, scroll, rows, statusText, countText, emptyText, menu, sortButton, hiddenButton
+local frame, scroll, rows, statusText, countText, emptyText, menu, sortButton
 local upgradesBox, weekButton, gainHeader -- Legion Key History widgets
 local ticker
 local redrawQueued, fullRedrawQueued
@@ -162,32 +171,73 @@ local function addCompositionLines(g)
     end
 end
 
--- A class-coloured bar under each of Blizzard's role icons. The Group Finder fills its icons from
--- the last one backwards: tanks, then healers, then damage dealers
--- (LFGListGroupDataDisplayEnumerate_Update), so the members are taken in that order.
-local function paintClassBars(row, g)
+-- The role of each of the group's `size` spots, left to right (false: empty), from its role
+-- counts: see SPOT_ROLES. A second tank or healer, or a fourth damage dealer, takes an empty spot,
+-- from the left.
+local function spotRoles(counts, size)
+    local spots, left = {}, {}
+    for _, role in ipairs(ROLE_ORDER) do
+        left[role] = counts[role] or 0
+    end
+    for s = 1, size do
+        local role = SPOT_ROLES[s]
+        if role and left[role] > 0 then
+            spots[s] = role
+            left[role] = left[role] - 1
+        else
+            spots[s] = false
+        end
+    end
+    for _, role in ipairs(ROLE_ORDER) do
+        for s = 1, size do
+            if left[role] == 0 then
+                break
+            end
+            if not spots[s] then
+                spots[s] = role
+                left[role] = left[role] - 1
+            end
+        end
+    end
+    return spots
+end
+
+-- Puts Blizzard's role icons in the group's fixed spots (the Group Finder packs them from the
+-- left instead: LFGListGroupDataDisplayEnumerate_Update), with a class-coloured bar under each
+-- member whose class is known.
+local function paintComposition(row, g)
     for _, bar in ipairs(row.bars) do
         bar:Hide()
     end
     local enumerate = row.display.Enumerate
     local icons = enumerate and enumerate:IsShown() and enumerate.Icons
     if not icons then
-        return
+        return -- Blizzard shows a count, not one icon per player
     end
-    local slot, n = math.min(g.maxPlayers, #icons), 0
-    for _, role in ipairs(ROLE_ORDER) do
-        for _, m in ipairs(g.members) do
-            if m.role == role and slot >= 1 and n < #row.bars then
-                local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.class]
+    local size = math.min(g.maxPlayers, #icons)
+    local spots = spotRoles(g.counts, size)
+    local byRole, taken, n = {}, {}, 0
+    for _, m in ipairs(g.members) do
+        if ROLE_ATLASES[m.role] then
+            byRole[m.role] = byRole[m.role] or {}
+            table.insert(byRole[m.role], m)
+        end
+    end
+    for s = 1, size do
+        local icon = icons[size - s + 1] -- Blizzard numbers its icons from right to left
+        local role = spots[s]
+        icon:SetAtlas(role and ROLE_ATLASES[role] or EMPTY_ATLAS, false)
+        if role then
+            taken[role] = (taken[role] or 0) + 1
+            local m = byRole[role] and byRole[role][taken[role]]
+            local c = m and RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.class]
+            if c and n < #row.bars then
                 n = n + 1
-                if c then
-                    local bar = row.bars[n]
-                    bar:ClearAllPoints()
-                    bar:SetPoint("TOP", icons[slot], "BOTTOM", 0, 1)
-                    bar:SetColorTexture(c.r, c.g, c.b, 1)
-                    bar:Show()
-                end
-                slot = slot - 1
+                local bar = row.bars[n]
+                bar:ClearAllPoints()
+                bar:SetPoint("TOP", icon, "BOTTOM", 0, 1)
+                bar:SetColorTexture(c.r, c.g, c.b, 1)
+                bar:Show()
             end
         end
     end
@@ -259,7 +309,7 @@ local function fillRow(row, g, equipped)
 
     if pcall(LFGListGroupDataDisplay_Update, row.display, g.activityID, g.counts, false) then
         row.display:Show()
-        paintClassBars(row, g)
+        paintComposition(row, g)
     else
         row.display:Hide()
     end
@@ -340,10 +390,10 @@ local function updateRows()
     end
 end
 
--- The widgets that depend on Legion Key History (shown only when that addon is loaded), the sort
--- button and the Hidden leaders button.
+-- The widgets that depend on Legion Key History (shown only when that addon is loaded), and the
+-- sort button.
 local function updateWidgets()
-    if not (upgradesBox and weekButton and gainHeader and sortButton and hiddenButton) then
+    if not (upgradesBox and weekButton and gainHeader and sortButton) then
         return -- the window is still being built
     end
     local ctx = ns.scoreCtx
@@ -361,17 +411,6 @@ local function updateWidgets()
         end
     end
     sortButton:SetText(SORT_LABELS[ns.SortMode()] or SORT_LABELS.keydesc)
-
-    local hidden = 0
-    for _ in pairs(ns.db.hiddenLeaders) do
-        hidden = hidden + 1
-    end
-    hiddenButton:SetText(string.format(L["Hidden leaders (%d)"], hidden))
-    if hidden > 0 then
-        hiddenButton:Enable()
-    else
-        hiddenButton:Disable()
-    end
 end
 
 local function paint()
@@ -453,11 +492,10 @@ local function tick()
 end
 
 -- ---------------------------------------------------------------------------
--- Menus: a group's right-click menu, and the hidden leaders
+-- A group's right-click menu
 -- ---------------------------------------------------------------------------
 
 local MENU_WIDTH, ITEM_HEIGHT = 220, 18
-local MAX_HIDDEN_ITEMS = 20 -- hidden leaders listed in their menu ("Show all" shows the rest)
 
 local function hideMenu()
     if menu then
@@ -561,13 +599,7 @@ local function showMenu(title, entries)
     menu.CloseSoon()
 end
 
-local function hideLeader(leader)
-    ns.db.hiddenLeaders[leader:lower()] = leader
-    ns.say(string.format(L["%s's groups are hidden. The Hidden leaders button shows them again."], leader))
-    ns.Redraw()
-end
-
--- A group's right-click menu: whisper or hide its leader, cancel our application.
+-- A group's right-click menu: whisper its leader, cancel our application.
 local function groupMenu(row)
     local g = row.resultID and ns.byId[row.resultID]
     if not g then
@@ -579,9 +611,6 @@ local function groupMenu(row)
         { text = string.format(L["Whisper %s"], name), disabled = not leader, action = function()
             ChatFrame_OpenChat("/w " .. leader .. " ")
         end },
-        { text = string.format(L["Hide %s's groups"], name), disabled = not leader, action = function()
-            hideLeader(leader)
-        end },
     }
     if g.app == "applied" then
         local id = g.id
@@ -591,34 +620,6 @@ local function groupMenu(row)
     end
     entries[#entries + 1] = { text = L["Close"] }
     showMenu(g.dungeon .. (g.key and (" +" .. g.key) or ""), entries)
-end
-
--- The Hidden leaders button's menu: show one leader's groups again, or everyone's.
-local function hiddenMenu()
-    local db, names = ns.db, {}
-    for key, name in pairs(db.hiddenLeaders) do
-        names[#names + 1] = type(name) == "string" and name or key -- before 1.1.0: true
-    end
-    if #names == 0 then
-        return
-    end
-    table.sort(names, function(a, b)
-        return a:lower() < b:lower()
-    end)
-    local entries = {}
-    for i = 1, math.min(#names, MAX_HIDDEN_ITEMS) do
-        local name = names[i]
-        entries[i] = { text = string.format(L["Show %s's groups"], escape(name)), action = function()
-            db.hiddenLeaders[name:lower()] = nil
-            ns.Redraw()
-        end }
-    end
-    entries[#entries + 1] = { text = L["Show all"], action = function()
-        wipe(db.hiddenLeaders)
-        ns.Redraw()
-    end }
-    entries[#entries + 1] = { text = L["Close"] }
-    showMenu(L["Hidden leaders"], entries)
 end
 
 -- ---------------------------------------------------------------------------
@@ -723,7 +724,7 @@ local function createRow(parent, i)
     cell("leader")
     cell("age")
 
-    -- Blizzard's role icons, as in the Group Finder's own list, with class colours under them.
+    -- Blizzard's role icons, in fixed spots, with class colours under them (paintComposition).
     row.display = CreateFrame("Frame", nil, row, "LFGListGroupDataDisplayTemplate")
     row.display:SetPoint("LEFT", COLUMNS.group.x, 0)
     row.bars = {}
@@ -890,7 +891,7 @@ local function createWindow()
         ns.Redraw()
     end)
 
-    -- Third row: key levels, the Group Finder takeover, the minimap button, hidden leaders.
+    -- Third row: key levels.
     local keysLabel = label(f, L["Keys from"])
     keysLabel:SetPoint("TOPLEFT", 16, -98)
     local keyHelp = L["Show only keys in this range. Either box can stay empty."]
@@ -898,21 +899,6 @@ local function createWindow()
     local toLabel = label(f, L["to"])
     toLabel:SetPoint("LEFT", minKey, "RIGHT", 6, 0)
     local maxKey = editBox(f, toLabel, 28, "maxKey", true, keyHelp, 2)
-
-    -- The radar opens instead of the Group Finder's Dungeons list (see the takeover below).
-    local replaceBox = checkBox(f, maxKey, 24, L["Replace Group Finder"], "replaceFinder",
-        L["Open this window instead of the Group Finder's Dungeons list."])
-    checkBox(f, replaceBox.text, 14, L["Minimap button"], "minimapButton", L["Show a minimap button that opens this window."],
-        function()
-            ns.UpdateMinimapButton()
-        end)
-
-    hiddenButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    hiddenButton:SetSize(150, 22)
-    hiddenButton:SetPoint("TOPRIGHT", -16, -96)
-    hiddenButton:SetMotionScriptsWhileDisabled(true)
-    hiddenButton:SetScript("OnClick", hiddenMenu)
-    tooltipOn(hiddenButton, L["Show the hidden leaders' groups again."])
 
     clear:SetScript("OnClick", function()
         for _, box in ipairs({ exclude, include, age, minKey, maxKey }) do
@@ -954,18 +940,29 @@ local function createWindow()
     emptyText = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     emptyText:SetPoint("TOP", f, "TOP", 0, LIST_TOP - 40)
 
+    -- Footer, first line: the search status and the group count.
     statusText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    statusText:SetPoint("BOTTOMLEFT", 16, 12)
-    statusText:SetWidth(WIDTH - 380)
+    statusText:SetPoint("BOTTOMLEFT", 16, 36)
+    statusText:SetWidth(WIDTH - 200)
     statusText:SetJustifyH("LEFT")
     statusText:SetWordWrap(false)
     countText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    countText:SetPoint("BOTTOMRIGHT", -18, 12)
+    countText:SetPoint("BOTTOMRIGHT", -18, 36)
+
+    -- Second line: the Group Finder takeover (see below), the minimap button, the week.
+    local replaceBox = checkBox(f, f, 0, L["Replace Group Finder"], "replaceFinder",
+        L["Open this window instead of the Group Finder's Dungeons list."])
+    replaceBox:ClearAllPoints()
+    replaceBox:SetPoint("BOTTOMLEFT", 12, 6)
+    checkBox(f, replaceBox.text, 14, L["Minimap button"], "minimapButton", L["Show a minimap button that opens this window."],
+        function()
+            ns.UpdateMinimapButton()
+        end)
 
     -- The Fortified / Tyrannical week the Legion Key History score is rated for: automatic, or set.
     weekButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     weekButton:SetSize(160, 20)
-    weekButton:SetPoint("BOTTOMRIGHT", -190, 8)
+    weekButton:SetPoint("BOTTOMRIGHT", -16, 8)
     weekButton:SetMotionScriptsWhileDisabled(true) -- its tooltip still shows when the game says
     local function weekTooltip(self)
         local week, source, fromGame = ns.CurrentWeek()

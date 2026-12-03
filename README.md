@@ -21,7 +21,7 @@ folder), restart the game, then type `/mp`.
   `cos` or `brh` work), key levels, maximum age, the roles each character can fill.
 - **Sort** by key level (highest or lowest first), by newest group, or by score gain.
 - **Click a group to sign up.** The groups you applied to stay at the top with their status.
-- **Right-click a group** to whisper its leader, hide their groups or cancel your application.
+- **Right-click a group** to whisper its leader or cancel your application.
 - **A steady list:** between refreshes nothing moves under your mouse; groups taken down are
   greyed out until the next refresh.
 - **New groups stand out:** their age turns green after a refresh. Groups with your friends or
@@ -37,7 +37,7 @@ folder), restart the game, then type `/mp`.
 
 Type `/mp` (or `/mpr`), or click the minimap button (a keystone icon). Do it again, or press
 Escape, to close it. Drag the window by its title bar to move it, and the minimap button to move it
-around the minimap. Untick **Minimap button** in the radar to hide that button.
+around the minimap. Untick **Minimap button** at the bottom of the radar to hide that button.
 
 You can also set key bindings in **Game Menu > Key Bindings > AddOns > Mythic+ Radar**: one opens
 and closes the window, the other refreshes the list.
@@ -47,9 +47,9 @@ The radar also replaces the Group Finder's list of Dungeons groups (**Premade Gr
 that list, and the radar opens instead. With the radar open, the Group Finder key closes it.
 
 The **Group Finder** button at the top left of the radar opens the Group Finder itself, for the
-Dungeon Finder, raids, PvP or to list your own group. Untick **Replace Group Finder** in the radar
-to keep the Group Finder's own list: it then has a **Mythic+ Radar** button, next to its title, that
-opens the radar in its place. This needs a level 110 character, like the Mythic+ groups.
+Dungeon Finder, raids, PvP or to list your own group. Untick **Replace Group Finder** at the bottom
+of the radar to keep the Group Finder's own list: it then has a **Mythic+ Radar** button, next to
+its title, that opens the radar in its place. This needs a level 110 character, like the Mythic+ groups.
 
 Tip: the Group Finder key briefly opens the Group Finder (with its sound) before the radar takes its
 place. To open the radar directly, give that key to Mythic+ Radar's **Open or close the window**
@@ -78,7 +78,7 @@ that fill up or change are updated in their line; a group taken down is greyed o
 | IO | With Legion Key History: what timing this key adds to your score. |
 | Dungeon | The dungeon. |
 | Title / comment | The title, then the comment in grey. In front: `[friend]` when friends or guild mates are in the group, `[ignored]` when the leader is on your ignore list (their name is red too), `[auto]` when the group invites you right away. |
-| Group | One icon per player (tank, healer, damage) with their class colour under it. Empty icons are free spots. |
+| Group | The same five spots for every group: tank, healer, then three damage dealers. A player's icon has their class colour under it; an empty spot is a free one. |
 | iLvl | The item level the group asks for. In red: more than you have equipped. |
 | Leader | The leader (with their score when Legion Key History knows them). |
 | Age | How long ago the group was listed. Green: new since the last refresh. |
@@ -106,9 +106,7 @@ whatever your filters, with their status: `[applied]`, `[invited]`, `[declined]`
 If a refresh puts another group under your mouse just as you click, the click is ignored, so you
 don't sign up for a group you didn't mean.
 
-Right-click a group to whisper its leader, to hide all their groups, or to cancel your application
-to it. The **Hidden leaders** button shows how many leaders you hid; click it to show their groups
-again.
+Right-click a group to whisper its leader or to cancel your application to it.
 
 ![The right-click menu](screenshots/menu.png)
 
